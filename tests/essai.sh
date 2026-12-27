@@ -54,7 +54,7 @@ for c in "Idee bois" {
   k.post(tap: .cghidEventTap); usleep(40000)
 }
 S
-swiftc clavier.swift -o clavier
+swiftc clavier.swift -o clavier; ./clavier; sleep 1
 ./souris -270 14 clic; sleep 1.5; photo fichiers
 ./souris -240 14 clic; sleep 1; photo presse
 ./souris -210 14 clic; sleep 1; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 1; echo "NOTE LUE 1 CLIC : $(defaults read local.mynotch.app note)"; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 1; photo notes
@@ -64,6 +64,16 @@ echo "NOTE LUE 2 CLICS : $(defaults read local.mynotch.app note)"
 ./souris -150 14 clic; sleep 1; photo temps
 ./souris -120 14 clic; sleep 3.5; photo outils
 ./souris 0 600; sleep 2; photo ferme
+echo "VERSION : $(defaults read "$HOME/Applications/MyNotch.app/Contents/Info.plist" CFBundleShortVersionString)"
+pkill -x MyNotch; sleep 1
+python3 - <<'Q'
+import json,subprocess
+l=dict(scale=1.3,openRadius=48.0,flare=22.0,closedWidth=30.0,closedHeight=6.0,closedRadius=16.0,border=3.0,borderOpacity=0.9,borderFromMusic=False,borderWhenClosed=True,red=1.0,green=0.45,blue=0.2,shadow=True)
+subprocess.run(['defaults','write','local.mynotch.app','look','-data',json.dumps(l).encode().hex()])
+Q
+open "$HOME/Applications/MyNotch.app"; sleep 9; photo z1-ferme; ./souris 0 5; sleep 2; photo z2-accueil
+./souris -309 14 clic; sleep 1; photo z3-notes; ./souris -219 14 clic; sleep 3; photo z4-outils
+./souris 405 14 clic; sleep 2; screencapture -x /tmp/cap/z5-reglages.png
 pgrep -x MyNotch && echo "TOUJOURS OUVERT"
 ps -o %cpu,rss,command -p "$(pgrep -x MyNotch)"
 cat lecteur.log
@@ -74,7 +84,7 @@ f=sys.argv[1]
 o=subprocess.run(['sips','-g','pixelWidth','-g','pixelHeight',f],capture_output=True,text=True).stdout
 w,h=map(int,re.findall(r': (\d+)',o))
 s=f.replace('.png','.jpg')
-subprocess.run(['sips','-c',str(min(h,330)),'860','--cropOffset','1',str((w-860)//2),'-s','format','jpeg','-s','formatOptions','70',f,'--out',s],capture_output=True)
+subprocess.run(['sips','-c',str(min(h,900 if 'reglages' in f else 330)),'1000','--cropOffset','1',str((w-1000)//2),'-s','format','jpeg','-s','formatOptions','70',f,'--out',s],capture_output=True)
 b=base64.b64encode(open(s,'rb').read()).decode()
 n=f.split('/')[-1][:-4]
 print('TAILLE',n,w,h)

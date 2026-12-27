@@ -3,7 +3,8 @@
 # Installe uniquement dans ~/Applications/MyNotch.app
 # Desinstaller : quitter MyNotch puis mettre ce fichier .app a la corbeille.
 set -euo pipefail
-BUILD=4
+BUILD=5
+VERSION=1.1
 VERSION=1.7
 
 if [ "$(uname)" != "Darwin" ]; then
@@ -40,6 +41,46 @@ import QuickLookThumbnailing
 import ServiceManagement
 import UniformTypeIdentifiers
 
+// MARK: - Apparence
+struct Look: Codable, Equatable {
+    var scale = 1.0          // taille de l'encoche ouverte
+    var openRadius = 26.0    // arrondis du bas, ouverte
+    var flare = 12.0         // courbe qui rejoint le haut de l'ecran
+    var closedWidth = 0.0    // ajustements de l'encoche fermee
+    var closedHeight = 0.0
+    var closedRadius = 10.0
+    var border = 0.0
+    var borderOpacity = 0.5
+    var borderFromMusic = false
+    var borderWhenClosed = true
+    var red = 1.0
+    var green = 1.0
+    var blue = 1.0
+    var shadow = true
+
+    var color: Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: 1) }
+
+    static func load() -> Look {
+        guard let data = UserDefaults.standard.data(forKey: "look"),
+              let look = try? JSONDecoder().decode(Look.self, from: data) else { return Look() }
+        return look
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: "look") }
+    }
+
+    // Vrai si seuls des reglages de l'encoche fermee ont change
+    func sameOpenLook(as other: Look) -> Bool {
+        var copy = other
+        copy.closedWidth = closedWidth
+        copy.closedHeight = closedHeight
+        copy.closedRadius = closedRadius
+        copy.borderWhenClosed = borderWhenClosed
+        return copy == self
+    }
+}
+
 // MARK: - Reglages
 final class Prefs: ObservableObject {
     static let store = UserDefaults.standard
@@ -48,6 +89,7 @@ final class Prefs: ObservableObject {
         store.object(forKey: key) == nil ? fallback : store.bool(forKey: key)
     }
 
+    @Published var look = Look.load() { didSet { look.save() } }
     @Published var openOnHover = Prefs.flag("openOnHover", true) { didSet { Prefs.store.set(openOnHover, forKey: "openOnHover") } }
     @Published var haptics = Prefs.flag("haptics", true) { didSet { Prefs.store.set(haptics, forKey: "haptics") } }
     @Published var liveMusic = Prefs.flag("liveMusic", true) { didSet { Prefs.store.set(liveMusic, forKey: "liveMusic") } }
@@ -73,6 +115,10 @@ final class Prefs: ObservableObject {
 enum NotchTab: String, CaseIterable, Identifiable {
     case home, files, clipboard, notes, timer, weather, tools, mirror
     var id: String { rawValue }
+
+    static func visible(_ prefs: Prefs) -> [NotchTab] {
+        bar.filter { $0 == .home || !prefs.hiddenTabs.contains($0.rawValue) }
+    }
 
     // Le miroir s'ouvre depuis les outils
     static let bar: [NotchTab] = [.home, .files, .clipboard, .notes, .timer, .weather, .tools]
@@ -146,8 +192,19 @@ final class NotchModel: ObservableObject {
     @Published var notch = CGSize(width: 190, height: 32)
     @Published var hasRealNotch = true
 
-    static let openWidth: CGFloat = 660
+    static let baseWidth: CGFloat = 660
     static let openContent: CGFloat = 166
+    static let maxScale: CGFloat = 1.5
+
+    var scale: CGFloat { min(NotchModel.maxScale, max(0.8, CGFloat(prefs.look.scale))) }
+
+    // Assez large pour que les onglets ne passent jamais sous l'encoche
+    var openWidth: CGFloat {
+        let tabs = CGFloat(NotchTab.visible(prefs).count) * 30 + 20
+        return max(NotchModel.baseWidth * scale, notch.width + max(tabs, 130) * 2)
+    }
+
+    var openSize: CGSize { CGSize(width: openWidth, height: notch.height + NotchModel.openContent * scale) }
 
     private var noticeWork: DispatchWorkItem?
     private var trackWork: DispatchWorkItem?
@@ -175,10 +232,10 @@ final class NotchModel: ObservableObject {
 
     var size: CGSize {
         if isOpen {
-            return CGSize(width: NotchModel.openWidth, height: notch.height + NotchModel.openContent)
+            return openSize
         }
-        var width = notch.width + sideWidth * 2
-        var height = notch.height
+        var width = notch.width + CGFloat(prefs.look.closedWidth) + sideWidth * 2
+        var height = notch.height + CGFloat(prefs.look.closedHeight)
         if live == .track { height += 28 }
         if hovering { width += 10; height += 4 }
         return CGSize(width: width, height: height)
@@ -1433,18 +1490,69 @@ struct NotchShape: Shape {
     }
 }
 
+// Contour sans le bord du haut, colle a l'ecran
+struct NotchOutline: Shape {
+    var top: CGFloat
+    var bottom: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(top, bottom) }
+        set { top = newValue.first; bottom = newValue.second }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let left = rect.minX + top
+        let right = rect.maxX - top
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: left, y: rect.minY + top), control: CGPoint(x: left, y: rect.minY))
+        path.addLine(to: CGPoint(x: left, y: rect.maxY - bottom))
+        path.addQuadCurve(to: CGPoint(x: left + bottom, y: rect.maxY), control: CGPoint(x: left, y: rect.maxY))
+        path.addLine(to: CGPoint(x: right - bottom, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: right, y: rect.maxY - bottom), control: CGPoint(x: right, y: rect.maxY))
+        path.addLine(to: CGPoint(x: right, y: rect.minY + top))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: right, y: rect.minY))
+        return path
+    }
+}
+
+struct BorderView: View {
+    @ObservedObject var music: MusicCenter
+    let look: Look
+    let top: CGFloat
+    let bottom: CGFloat
+
+    var body: some View {
+        // Trait double : la moitie exterieure est coupee par la forme
+        NotchOutline(top: top, bottom: bottom)
+            .stroke(look.borderFromMusic && music.hasTrack ? music.tint : look.color, lineWidth: CGFloat(look.border) * 2)
+            .opacity(look.borderOpacity)
+            .allowsHitTesting(false)
+    }
+}
+
 // MARK: - Interface
 struct RootView: View {
     @ObservedObject var model: NotchModel
+    @ObservedObject var prefs: Prefs
     let actions: NotchActions
 
     private var flare: CGFloat {
-        if model.isOpen { return 12 }
+        if model.isOpen { return CGFloat(prefs.look.flare) }
         return model.live == .idle && !model.hovering ? 0 : 6
     }
 
     private var shape: NotchShape {
-        NotchShape(top: flare, bottom: model.isOpen ? 26 : (model.live == .track ? 16 : 10))
+        NotchShape(top: flare, bottom: radius)
+    }
+
+    private var radius: CGFloat {
+        let wanted = CGFloat(model.isOpen ? prefs.look.openRadius : prefs.look.closedRadius + (model.live == .track ? 6 : 0))
+        return min(wanted, model.size.height / 2)
+    }
+
+    private var showsBorder: Bool {
+        prefs.look.border > 0 && (model.isOpen || prefs.look.borderWhenClosed)
     }
 
     var body: some View {
@@ -1463,9 +1571,12 @@ struct RootView: View {
             content
         }
         .frame(width: model.size.width + flare * 2, height: model.size.height)
+        .overlay {
+            if showsBorder { BorderView(music: model.music, look: prefs.look, top: flare, bottom: radius) }
+        }
         .clipShape(shape)
         .contentShape(Rectangle())
-        .shadow(color: .black.opacity(model.isOpen ? 0.45 : 0), radius: 14, y: 6)
+        .shadow(color: .black.opacity(model.isOpen && prefs.look.shadow ? 0.45 : 0), radius: 14, y: 6)
         .onTapGesture { if !model.isOpen { actions.open(nil) } }
         .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
             drop(providers)
@@ -1473,6 +1584,7 @@ struct RootView: View {
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.8), value: model.size)
         .animation(.spring(response: 0.36, dampingFraction: 0.8), value: model.isOpen)
+        .animation(.easeOut(duration: 0.15), value: prefs.look)
     }
 
     private func drop(_ providers: [NSItemProvider]) {
@@ -1484,7 +1596,7 @@ struct RootView: View {
         if model.isOpen {
             OpenView(model: model, power: model.power, prefs: model.prefs, actions: actions)
                 // Taille finale des le depart : rien ne se deforme pendant l'animation
-                .frame(width: NotchModel.openWidth, height: model.notch.height + NotchModel.openContent)
+                .frame(width: model.openSize.width, height: model.openSize.height)
                 .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
         } else {
             ClosedView(model: model, music: model.music, countdown: model.countdown)
@@ -1664,7 +1776,9 @@ struct OpenView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 10)
                 .padding(.bottom, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: model.openWidth / model.scale, height: NotchModel.openContent)
+                .scaleEffect(model.scale, anchor: .topLeading)
+                .frame(width: model.openWidth, height: NotchModel.openContent * model.scale, alignment: .topLeading)
         }
         .foregroundStyle(.white)
     }
@@ -1675,7 +1789,7 @@ struct OpenView: View {
 
     private var tabs: some View {
         HStack(spacing: 2) {
-            ForEach(NotchTab.bar.filter { $0 == .home || !prefs.hiddenTabs.contains($0.rawValue) }) { tab in
+            ForEach(NotchTab.visible(prefs)) { tab in
                 Button { model.tab = tab } label: {
                     Image(systemName: tab.icon)
                         .font(.system(size: 11, weight: .semibold))
@@ -2392,6 +2506,28 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("Taille et arrondis, encoche ouverte") {
+                slider("Taille", $prefs.look.scale, 0.8...1.5, 0.05) { "\(Int(($0 * 100).rounded())) %" }
+                slider("Arrondis du bas", $prefs.look.openRadius, 0...60, 1, points)
+                slider("Courbe du haut", $prefs.look.flare, 0...30, 1, points)
+                Toggle("Ombre", isOn: $prefs.look.shadow)
+            }
+            Section("Taille et arrondis, encoche fermée") {
+                slider("Largeur", $prefs.look.closedWidth, -20...80, 1, signed)
+                slider("Hauteur", $prefs.look.closedHeight, -6...16, 1, signed)
+                slider("Arrondis du bas", $prefs.look.closedRadius, 0...20, 1, points)
+            }
+            Section("Bordure") {
+                slider("Épaisseur", $prefs.look.border, 0...6, 0.5) { $0 == 0 ? "Aucune" : String(format: "%.1f pt", $0) }
+                if prefs.look.border > 0 {
+                    slider("Intensité", $prefs.look.borderOpacity, 0.1...1, 0.05) { "\(Int(($0 * 100).rounded())) %" }
+                    Toggle("Couleur de la pochette", isOn: $prefs.look.borderFromMusic)
+                    ColorPicker(prefs.look.borderFromMusic ? "Couleur sans musique" : "Couleur", selection: borderColor, supportsOpacity: false)
+                    Toggle("Aussi quand l'encoche est fermée", isOn: $prefs.look.borderWhenClosed)
+                }
+                Button("Revenir à l'apparence d'origine") { prefs.look = Look() }
+                    .disabled(prefs.look == Look())
+            }
             Section("Encoche") {
                 Toggle("Ouvrir au passage de la souris", isOn: $prefs.openOnHover)
                 Toggle("Petite vibration du trackpad à l'ouverture", isOn: $prefs.haptics)
@@ -2434,7 +2570,7 @@ struct SettingsView: View {
                 Toggle("Ouvrir au démarrage du Mac", isOn: $state.login)
                 Toggle("Mises à jour automatiques", isOn: $prefs.autoUpdate)
                 HStack {
-                    Text("Version \(Updater.build)")
+                    Text("Version \(Updater.version)")
                     Spacer()
                     Button("Rechercher une mise à jour") { Updater.check(manual: true) }
                 }
@@ -2443,6 +2579,32 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 460, height: 620)
         .onChange(of: state.login) { _, wanted in setLogin(wanted) }
+    }
+
+    private func points(_ value: Double) -> String { "\(Int(value)) pt" }
+    private func signed(_ value: Double) -> String { value == 0 ? "D'origine" : String(format: "%+.0f pt", value) }
+
+    private var borderColor: Binding<Color> {
+        Binding(get: { prefs.look.color }, set: { value in
+            guard let color = NSColor(value).usingColorSpace(.sRGB) else { return }
+            var look = prefs.look
+            look.red = Double(color.redComponent)
+            look.green = Double(color.greenComponent)
+            look.blue = Double(color.blueComponent)
+            prefs.look = look
+        })
+    }
+
+    private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double,
+                        _ text: @escaping (Double) -> String) -> some View {
+        // Arrondi au pas voulu, sans les graduations que Slider affiche avec step
+        let stepped = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = ($0 / step).rounded() * step })
+        return LabeledContent(title) {
+            HStack(spacing: 10) {
+                Slider(value: stepped, in: range).frame(width: 190).accessibilityLabel(title)
+                Text(text(value.wrappedValue)).monospacedDigit().foregroundStyle(.secondary).frame(width: 66, alignment: .trailing)
+            }
+        }
     }
 
     private func setLogin(_ wanted: Bool) {
@@ -2471,6 +2633,8 @@ enum Updater {
     static let source = "https://raw.githubusercontent.com/Maradantom/mynotch/main/installer-mynotch.sh"
     static var build: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
 
+    static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
+
     static func check(manual: Bool) {
         guard let url = URL(string: source) else { return }
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
@@ -2490,8 +2654,9 @@ enum Updater {
             if manual { say("Impossible de vérifier les mises à jour pour le moment.") }
             return
         }
+        let label = script.components(separatedBy: "\n").first { $0.hasPrefix("VERSION=") }.map { String($0.dropFirst(8)) } ?? "\(latest)"
         guard latest > build else {
-            if manual { say("MyNotch est à jour (version \(build)).") }
+            if manual { say("MyNotch est à jour (version \(version)).") }
             return
         }
         // Une version qui n'a pas pu s'installer n'est pas retentee en boucle
@@ -2499,7 +2664,7 @@ enum Updater {
         if !manual && store.integer(forKey: "triedBuild") == latest { return }
         store.set(latest, forKey: "triedBuild")
         install(script, latest)
-        if manual { say("La version \(latest) s'installe. MyNotch va redémarrer tout seul.") }
+        if manual { say("La version \(label) s'installe. MyNotch va redémarrer tout seul.") }
     }
 
     private static func install(_ script: String, _ latest: Int) {
@@ -2542,7 +2707,7 @@ final class NotchPanel: NSPanel {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let prefs = Prefs()
     private lazy var model = NotchModel(prefs: prefs)
     private let keys = MediaKeys()
@@ -2550,6 +2715,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let downloads = Downloads()
     private let sampler = NSColorSampler()
     private var tabWatch: AnyCancellable?
+    private var lookWatch: AnyCancellable?
+    // Encoche gardee ouverte pendant qu'on regle son apparence
+    private var previewing = false
     private var swipe = CGSize.zero
     private var swipeDone = false
     private var panel: NotchPanel?
@@ -2658,6 +2826,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tabWatch = model.$tab.sink { [weak self] tab in
             DispatchQueue.main.async { self?.tabChanged(tab) }
         }
+        lookWatch = prefs.$look.dropFirst().sink { [weak self] look in
+            guard let self = self else { return }
+            let onlyClosed = self.prefs.look.sameOpenLook(as: look)
+            DispatchQueue.main.async { self.preview(open: !onlyClosed) }
+        }
         model.clipboard.start()
         model.music.start()
         model.power.start()
@@ -2667,6 +2840,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func unlocked() {
         guard prefs.showUnlock else { return }
         model.show(Notice(icon: "lock.open.fill", text: "Déverrouillé"), seconds: 2)
+    }
+
+    private func preview(open wanted: Bool) {
+        guard settingsWindow?.isVisible == true else { return }
+        previewing = wanted
+        if wanted { open(nil) } else if model.isOpen { close() }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard previewing else { return }
+        previewing = false
+        close()
     }
 
     // MARK: Outils
@@ -2776,7 +2961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    pick: { [weak self] in self?.pickColor() },
                                    capture: { [weak self] in self?.capture() },
                                    sleepScreen: { [weak self] in self?.sleepScreen() })
-        let view = NotchHostingView(rootView: RootView(model: model, actions: actions))
+        let view = NotchHostingView(rootView: RootView(model: model, prefs: prefs, actions: actions))
         view.sizingOptions = []
         view.safeAreaRegions = []
         window.contentView = view
@@ -2804,8 +2989,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let bar = screen.frame.maxY - screen.visibleFrame.maxY
             model.notch = CGSize(width: 170, height: max(24, min(bar, 34)))
         }
-        let width = NotchModel.openWidth + 80
-        let height = model.notch.height + NotchModel.openContent + 60
+        let width = NotchModel.baseWidth * NotchModel.maxScale + 120
+        let height = model.notch.height + NotchModel.openContent * NotchModel.maxScale + 60
         panel.setFrame(NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - height, width: width, height: height), display: true)
         panel.orderFrontRegardless()
     }
@@ -2874,6 +3059,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openWork?.cancel()
             openWork = nil
             if model.hovering { model.hovering = false }
+            if previewing { return }
             if waitingForMouse && type != .leftMouseDown { return }
             if panel.isKeyWindow && type != .leftMouseDown { return }
             if model.isOpen, closeWork == nil, draggingFile || waitingForMouse || panel.isKeyWindow || NSEvent.pressedMouseButtons == 0 { scheduleClose() }
@@ -2953,6 +3139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.title = "Réglages de MyNotch"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
+            window.delegate = self
             window.center()
             settingsWindow = window
         }
@@ -2997,7 +3184,7 @@ cat > "$NEW/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$NEW/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" -c "Set :CFBundleShortVersionString $VERSION" "$NEW/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$NEW/Contents/Info.plist"
 
 mkdir -p "$NEW/Contents/Resources"
