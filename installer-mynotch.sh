@@ -5,7 +5,6 @@
 set -euo pipefail
 BUILD=5
 VERSION=1.1
-VERSION=1.7
 
 if [ "$(uname)" != "Darwin" ]; then
   echo "Ce script fonctionne uniquement sur un Mac."; exit 1
@@ -2577,7 +2576,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 620)
+        .frame(width: 460, height: 540)
         .onChange(of: state.login) { _, wanted in setLogin(wanted) }
     }
 
@@ -3140,8 +3139,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.delegate = self
-            window.center()
             settingsWindow = window
+        }
+        // Sous l'encoche ouverte, pour voir l'apercu pendant les reglages
+        if let window = settingsWindow, !window.isVisible {
+            let screen = panel?.screen ?? NSScreen.main
+            let area = screen?.visibleFrame ?? .zero
+            let top = (screen?.frame.maxY ?? 0) - model.notch.height - NotchModel.openContent * NotchModel.maxScale - 20
+            let y = max(area.minY, top - window.frame.height)
+            window.setFrameOrigin(NSPoint(x: area.midX - window.frame.width / 2, y: y))
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
@@ -3184,7 +3190,7 @@ cat > "$NEW/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" -c "Set :CFBundleShortVersionString $VERSION" "$NEW/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$NEW/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$NEW/Contents/Info.plist"
 
 mkdir -p "$NEW/Contents/Resources"

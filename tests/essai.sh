@@ -74,6 +74,7 @@ Q
 open "$HOME/Applications/MyNotch.app"; sleep 9; photo z1-ferme; ./souris 0 5; sleep 2; photo z2-accueil
 ./souris -309 14 clic; sleep 1; photo z3-notes; ./souris -219 14 clic; sleep 3; photo z4-outils
 ./souris 405 14 clic; sleep 2; screencapture -x /tmp/cap/z5-reglages.png
+./souris 100 385 clic; sleep 1.5; screencapture -x /tmp/cap/z6-reglages.png
 pgrep -x MyNotch && echo "TOUJOURS OUVERT"
 ps -o %cpu,rss,command -p "$(pgrep -x MyNotch)"
 cat lecteur.log
