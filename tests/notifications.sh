@@ -9,7 +9,7 @@ row=dict(zip(cols,c.execute("select * from access where service='kTCCServiceAcce
 row['client']='local.mynotch.app';row['client_type']=0;row['csreq']=None
 c.execute(f"insert or replace into access ({','.join(cols)}) values ({','.join('?'*len(cols))})",[row[k] for k in cols]);c.commit()
 P
-sudo pkill tccd; sleep 2
+sudo pkill tccd; pkill tccd; sleep 2
 swiftc tests/souris.swift -o /tmp/souris; swiftc tests/sonde.swift -o /tmp/sonde
 pkill -x MyNotch; sleep 1; open "$HOME/Applications/MyNotch.app"; sleep 6
 sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "select 'ARBRE acces',client,auth_value from access where client='local.mynotch.app'"
@@ -23,5 +23,6 @@ sleep 9; screencapture -x /tmp/cap/n2-repliee.png
 /tmp/souris 178 44 clic; sleep 2; screencapture -x /tmp/cap/n4-fermee.png
 echo "ARBRE APRES FERMETURE"; /tmp/sonde lit | grep -E "AXSystemDialog|AXNotificationCenter" | cut -c1-200
 pgrep -x MyNotch && echo "NOTIF OUVERT"
+log show --last 3m --predicate 'process == "MyNotch" AND eventMessage CONTAINS "MyNotch notifications"' --style compact | cut -c1-260 | sed 's/^/ARBRE log /' 
 pkill -x NotificationCenter; launchctl disable gui/$(id -u)/com.apple.notificationcenterui.agent; pkill -x NotificationCenter
 pkill -x MyNotch; sleep 1; open "$HOME/Applications/MyNotch.app"; sleep 2; true

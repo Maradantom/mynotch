@@ -1904,12 +1904,15 @@ final class Inbox: ObservableObject {
     private var origin = CGPoint.zero
     private var seen: [String: Date] = [:]
     private var shownUntil = Date.distantPast
+    private var lastState = ""
 
     // MARK: Observation
     func sync(_ wanted: Bool, hide: Bool, prompt: Bool) {
         hidesBanner = hide
         let allowed = AXIsProcessTrusted()
         if allowed != trusted { trusted = allowed }
+        let state = "voulu \(wanted), autorise \(allowed), centre \(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").count), ecoute \(observer != nil), cartes \(messages.count)"
+        if state != lastState { lastState = state; NSLog("MyNotch notifications : %@", state) }
         let current = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first?.processIdentifier ?? 0
         if !wanted || !allowed || current != process { stop() }
         guard wanted else { return }
