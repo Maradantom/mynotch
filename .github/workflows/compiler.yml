@@ -24,6 +24,7 @@ jobs:
         run: |
           mkdir -p /tmp/exemples && cp icone.png /tmp/exemples/Plan.png && cp README.md /tmp/exemples/Notes.md
           defaults write local.mynotch.app shelf -array /tmp/exemples/Plan.png /tmp/exemples/Notes.md
+          defaults write local.mynotch.app clipboard -bool true
           bash installer-mynotch.sh
           sleep 5
           pgrep -x MyNotch

@@ -45,8 +45,23 @@ osascript -l JavaScript -e "$(awk '/script = """/{f=1;next} /^    """/{f=0} f' "
 ./souris 0 5; sleep 2; photo accueil
 ./souris -68 131 clic; sleep 1; ./souris -20 131 clic; sleep 1; ./souris -118 131 clic; sleep 1
 ./souris 0 120 clic; sleep 0.3
-./souris -242 14 clic; sleep 1.5; photo fichiers
-./souris -206 14 clic; sleep 1; photo minuteur
+printf 'https://github.com/Maradantom/mynotch' | pbcopy; sleep 1.5; printf 'Penser au moodboard du salon' | pbcopy; sleep 1.5
+cat > clavier.swift <<'S'
+import AppKit
+for c in "Idee bois" {
+  let k = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
+  var u = Array(String(c).utf16); k.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u)
+  k.post(tap: .cghidEventTap); usleep(40000)
+}
+S
+swiftc clavier.swift -o clavier
+./souris -270 14 clic; sleep 1.5; photo fichiers
+./souris -240 14 clic; sleep 1; photo presse
+./souris -210 14 clic; sleep 1; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 1; photo notes
+echo "NOTE LUE : $(defaults read local.mynotch.app note)"
+./souris -180 14 clic; sleep 1; photo minuteur
+./souris -150 14 clic; sleep 1; photo temps
+./souris -120 14 clic; sleep 3.5; photo outils
 ./souris 0 600; sleep 2; photo ferme
 pgrep -x MyNotch && echo "TOUJOURS OUVERT"
 ps -o %cpu,rss,command -p "$(pgrep -x MyNotch)"
