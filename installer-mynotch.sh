@@ -3143,6 +3143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         // Sous l'encoche ouverte, pour voir l'apercu pendant les reglages
         if let window = settingsWindow, !window.isVisible {
+            window.setContentSize(NSSize(width: 460, height: 540))
             let screen = panel?.screen ?? NSScreen.main
             let area = screen?.visibleFrame ?? .zero
             let top = (screen?.frame.maxY ?? 0) - model.notch.height - NotchModel.openContent * NotchModel.maxScale - 20
