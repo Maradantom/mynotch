@@ -12,9 +12,11 @@ P
 sudo pkill tccd; sleep 2
 swiftc tests/souris.swift -o /tmp/souris; swiftc tests/sonde.swift -o /tmp/sonde
 pkill -x MyNotch; sleep 1; open "$HOME/Applications/MyNotch.app"; sleep 6
-launchctl enable gui/$(id -u)/com.apple.notificationcenterui.agent
-open /System/Library/CoreServices/NotificationCenter.app
-for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; /tmp/sonde lit | grep -q "AXNotificationCenter" && break; done
+sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "select 'ARBRE acces',client,auth_value from access where client='local.mynotch.app'"
+for l in com.apple.notificationcenterui.agent com.apple.notificationcenterui com.apple.usernoted com.apple.usernotificationsd; do launchctl enable gui/$(id -u)/$l; done
+for f in notificationcenterui usernoted; do launchctl bootstrap gui/$(id -u) /System/Library/LaunchAgents/com.apple.$f.plist 2>/dev/null; done
+sleep 2; open /System/Library/CoreServices/NotificationCenter.app
+for i in $(seq 45); do sleep 1; /tmp/sonde lit > /tmp/lit.txt; grep -q AXNotificationCenter /tmp/lit.txt && break; [ $i = 15 ] && osascript -e 'display notification "On se voit à 14 h ?" with title "Marie Dupont" subtitle "Réunion"'; done; echo "ARBRE attente $i"; head -3 /tmp/lit.txt; pgrep -fl NotificationCenter | sed 's/^/ARBRE proc /'
 sleep 3.5; screencapture -x /tmp/cap/n1-carte.png; /tmp/sonde lit | grep -E "AXSystemDialog|AXNotificationCenter" | cut -c1-200
 sleep 9; screencapture -x /tmp/cap/n2-repliee.png
 /tmp/souris 0 5 clic; sleep 1.5; screencapture -x /tmp/cap/n3-rouverte.png
