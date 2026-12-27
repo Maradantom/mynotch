@@ -2,7 +2,7 @@
 
 # MyNotch
 
-L'encoche du Mac devient utile : musique, fichiers, AirDrop, presse-papiers, notes, rappels, apps et sites favoris, calendrier, météo, minuteur, outils, volume et batterie. Demande macOS 14 ou plus récent.
+L'encoche du Mac devient utile : notifications des apps, musique, fichiers, AirDrop, presse-papiers, notes, rappels, apps et sites favoris, calendrier, météo, minuteur, outils, volume et batterie. Demande macOS 14 ou plus récent.
 
 ## Installer
 
