@@ -2712,6 +2712,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func textView(in view: NSView?) -> NSTextView? {
+        guard let view = view else { return nil }
+        if let found = view as? NSTextView { return found }
+        for child in view.subviews {
+            if let found = textView(in: child) { return found }
+        }
+        return nil
+    }
+
     // Rend le clavier a l'app qui l'avait
     private func releaseKeyboard() {
         guard let panel = panel, panel.wantsKeyboard else { return }
@@ -2835,7 +2844,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dragCount = board.changeCount
             draggingFile = false
             // Un clic dans les notes donne le clavier a l'encoche, sans changer d'app
-            if model.isOpen, model.tab == .notes, panel.wantsKeyboard, area(margin: 0).contains(point) { panel.makeKey() }
+            if model.isOpen, model.tab == .notes, panel.wantsKeyboard, !panel.isKeyWindow, area(margin: 0).contains(point) {
+                panel.makeKey()
+                if let editor = textView(in: panel.contentView) { panel.makeFirstResponder(editor) }
+            }
         case .leftMouseDragged:
             if !draggingFile, board.changeCount != dragCount, board.types?.contains(.fileURL) == true { draggingFile = true }
             if draggingFile, !model.isOpen, area(margin: 60).contains(point) { open(.files) }
