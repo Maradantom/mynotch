@@ -89,6 +89,7 @@ DistributedNotificationCenter.default().postNotificationName(Notification.Name("
 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
 S
 swiftc annonce.swift -o annonce
+osascript -e 'tell application "System Events" to tell every desktop to set picture to "/System/Library/CoreServices/DefaultDesktop.heic"' || true
 allure() { python3 - "$@" <<'Q'
 import json,subprocess,sys
 l=dict(scale=1.0,openRadius=26.0,flare=12.0,closedRadius=10.0,border=0.0,shadow=True); l.update(json.loads(sys.argv[1]))
@@ -96,7 +97,10 @@ subprocess.run(['defaults','write','local.mynotch.app','look','-data',json.dumps
 Q
 pkill -x MyNotch; sleep 1; open "$HOME/Applications/MyNotch.app"; sleep 7; ./annonce; sleep 7; }
 allure '{}'; photo w1-origine; ./souris 0 5; sleep 2; photo w2-ouverte; ./souris 0 600; sleep 1
-allure '{"opacity":0.2,"liquid":1.0}'; ./souris 0 5; sleep 2; photo w3-verre; ./souris 0 600; sleep 1
+top -l 2 -s 5 -pid "$(pgrep -x MyNotch)" -stats cpu | tail -1 | sed 's/^/PROCESSEUR ferme en musique /'
+allure '{"opacity":0.15,"liquid":1.0}'; ./souris 0 5; sleep 2; photo w3-verre; ./souris 0 600; sleep 1
+allure '{"opacity":0.15,"liquid":0.4}'; ./souris 0 5; sleep 2; photo w3b-verre-doux; ./souris 0 600; sleep 1
+allure '{"opacity":0.15,"liquid":0.0,"border":3.0}'; ./souris 0 5; sleep 2; photo w3c-flou; ./souris 0 600; sleep 1
 allure '{"fillRed":0.9,"fillGreen":0.86,"fillBlue":0.79,"opacity":1.0,"fillWhenClosed":true}'; photo w4-sable-fermee; ./souris 0 5; sleep 2; photo w5-sable; ./souris 0 600
 pgrep -x MyNotch && echo "TOUJOURS OUVERT"
 ps -o %cpu,rss,command -p "$(pgrep -x MyNotch)"

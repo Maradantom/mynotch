@@ -2279,13 +2279,11 @@ enum Design {
 // Verre d'Apple (macOS 26 et plus), flou classique avant
 struct GlassView: NSViewRepresentable {
     let radius: CGFloat
+    let clear: Bool
 
     func makeNSView(context: Context) -> NSView {
         if let kind = NSClassFromString("NSGlassEffectView") as? NSView.Type {
-            let view = kind.init(frame: .zero)
-            // Style transparent, celui qui deforme le plus le fond
-            if view.responds(to: NSSelectorFromString("setStyle:")) { view.setValue(1, forKey: "style") }
-            return view
+            return kind.init(frame: .zero)
         }
         let view = NSVisualEffectView()
         view.material = .hudWindow
@@ -2296,6 +2294,8 @@ struct GlassView: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {
         if view.responds(to: NSSelectorFromString("setCornerRadius:")) { view.setValue(radius, forKey: "cornerRadius") }
+        // Transparent : le style qui deforme le plus le fond
+        if view.responds(to: NSSelectorFromString("setStyle:")) { view.setValue(clear ? 1 : 0, forKey: "style") }
     }
 }
 
@@ -2307,26 +2307,33 @@ struct NotchFill: View {
     let custom: Bool
     let radius: CGFloat
     var topExtra: CGFloat = 0
+    var sideInset: CGFloat = 0
+    var shadow: Double = 0
+    static let hasGlass = NSClassFromString("NSGlassEffectView") != nil
 
     var body: some View {
-        if custom {
+        if custom && look.opacity < 1 {
             ZStack {
-                if look.opacity < 1 {
-                    if look.liquid < 1 { BlurView(light: look.isLight).opacity(1 - look.liquid).clipShape(shape) }
-                    if look.liquid > 0 {
-                        GlassView(radius: radius).padding(.top, -topExtra).opacity(look.liquid).clipShape(shape)
-                    }
+                if look.liquid > 0 && NotchFill.hasGlass {
+                    // Pas de masque ni d'opacite ici : le verre ne verrait plus ce qu'il y a derriere
+                    GlassView(radius: radius, clear: look.liquid > 0.5)
+                        .padding(.top, -topExtra)
+                        .padding(.horizontal, sideInset)
+                }
+                if look.liquid < 1 || !NotchFill.hasGlass {
+                    BlurView(light: look.isLight).clipShape(shape).opacity(NotchFill.hasGlass ? 1 - look.liquid : 1)
                 }
                 shape.fill(look.fill.opacity(look.opacity))
-                if look.opacity < 1 && look.liquid > 0 {
+                if look.liquid > 0 {
                     // Reflet du haut et tranche lumineuse
-                    shape.fill(LinearGradient(colors: [.white.opacity(0.16 * look.liquid), .clear], startPoint: .top, endPoint: .center))
-                    edge.stroke(LinearGradient(colors: [.white.opacity(0.15 * look.liquid), .white.opacity(0.6 * look.liquid)],
-                                               startPoint: .top, endPoint: .bottom), lineWidth: 1.5)
+                    shape.fill(LinearGradient(colors: [.white.opacity(0.14 * look.liquid), .clear], startPoint: .top, endPoint: .center))
+                    edge.stroke(LinearGradient(colors: [.white.opacity(0.1 * look.liquid), .white.opacity(0.5 * look.liquid)],
+                                               startPoint: .top, endPoint: .bottom), lineWidth: 1)
                 }
             }
         } else {
-            shape.fill(Color.black)
+            shape.fill(custom ? look.fill : Color.black)
+                .shadow(color: .black.opacity(shadow), radius: 14, y: 6)
         }
     }
 }
@@ -2371,8 +2378,7 @@ struct IslandView: View {
         MessageCard(inbox: inbox, message: message, ink: prefs.look.isLight ? .black : .white)
             .padding(IslandView.margin)
             .frame(width: IslandView.width)
-            .background(NotchFill(shape: shape, edge: shape, look: prefs.look, custom: true, radius: IslandView.radius))
-            .clipShape(shape)
+            .background(NotchFill(shape: shape, edge: shape, look: prefs.look, custom: true, radius: IslandView.radius, shadow: 0.35))
             .background(alignment: .bottom) {
                 // Les autres notifications depassent un peu dessous
                 if inbox.messages.count > 1 {
@@ -2384,7 +2390,6 @@ struct IslandView: View {
                     .onAppear { inbox.cardHeight = space.size.height }
                     .onChange(of: space.size.height) { _, height in inbox.cardHeight = height }
             })
-            .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
             .padding(.top, IslandView.gap)
     }
 }
@@ -2581,23 +2586,29 @@ struct RootView: View {
     private var notchBody: some View {
         ZStack(alignment: .top) {
             NotchFill(shape: AnyShape(shape), edge: AnyShape(NotchOutline(top: flare, bottom: radius)), look: prefs.look,
-                      custom: custom, radius: radius, topExtra: 60)
+                      custom: custom, radius: radius, topExtra: 60, sideInset: flare,
+                      shadow: model.isOpen && prefs.look.shadow ? 0.45 : 0)
             // Fond tres transparent : une ombre fine garde les textes lisibles
-            content
-                .id(light)
-                .shadow(color: (light ? Color.white : Color.black).opacity(faint ? 0.45 : 0), radius: 1.5)
+            Group {
+                if faint {
+                    content.shadow(color: (light ? Color.white : Color.black).opacity(0.45), radius: 1.5)
+                } else {
+                    content
+                }
+            }
+            .id(light)
+            .frame(width: model.size.width + flare * 2, height: model.size.height, alignment: .top)
+            .clipShape(shape)
         }
         .frame(width: model.size.width + flare * 2, height: model.size.height)
         .overlay {
-            if showsBorder { BorderView(music: model.music, look: prefs.look, top: flare, bottom: radius) }
+            if showsBorder { BorderView(music: model.music, look: prefs.look, top: flare, bottom: radius).clipShape(shape) }
             // Repere bleu : sans lui, l'encoche fermee se confond avec la vraie
             if model.preview == .closed {
                 NotchOutline(top: flare, bottom: radius).stroke(Color.blue, lineWidth: 3).allowsHitTesting(false)
             }
         }
-        .clipShape(shape)
         .contentShape(Rectangle())
-        .shadow(color: .black.opacity(model.isOpen && prefs.look.shadow ? 0.45 : 0), radius: 14, y: 6)
         .onTapGesture {
             guard !model.isOpen else { return }
             switch model.live {
