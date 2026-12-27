@@ -3,7 +3,7 @@
 # Installe uniquement dans ~/Applications/MyNotch.app
 # Desinstaller : quitter MyNotch puis mettre ce fichier .app a la corbeille.
 set -euo pipefail
-BUILD=2
+BUILD=3
 
 if [ "$(uname)" != "Darwin" ]; then
   echo "Ce script fonctionne uniquement sur un Mac."; exit 1
@@ -107,6 +107,7 @@ final class NotchModel: ObservableObject {
     let prefs: Prefs
     let music = MusicCenter()
     let shelf = Shelf()
+    let camera = CameraAccess()
     let countdown = Countdown()
     let agenda = Agenda()
     let weather = Weather()
@@ -186,6 +187,8 @@ final class MusicCenter: ObservableObject {
     @Published var artwork: NSImage?
     @Published var tint = Color.white
     @Published var appIcon: NSImage?
+    // Position en cours de reglage a la souris
+    @Published var dragged: Double?
     @Published private var elapsed: Double = 0
     private var stamp = Date()
     private var source = ""
@@ -477,6 +480,7 @@ struct ShelfItem: Identifiable, Equatable {
 final class Shelf: ObservableObject {
     @Published var items: [ShelfItem] = []
     @Published var previews: [String: NSImage] = [:]
+    @Published var overAirDrop = false
 
     init() {
         let paths = UserDefaults.standard.stringArray(forKey: "shelf") ?? []
@@ -1295,7 +1299,7 @@ struct OpenView: View {
         case .home: HomePage(model: model)
         case .files: FilesPage(shelf: model.shelf)
         case .timer: TimerPage(countdown: model.countdown)
-        case .mirror: MirrorPage()
+        case .mirror: MirrorPage(camera: model.camera)
         }
     }
 }
@@ -1363,11 +1367,10 @@ struct MusicPanel: View {
 
 struct ProgressRow: View {
     @ObservedObject var music: MusicCenter
-    @State private var dragged: Double?
 
     var body: some View {
         TimelineView(.periodic(from: Date(), by: 1)) { context in
-            row(dragged ?? music.position(at: context.date))
+            row(music.dragged ?? music.position(at: context.date))
         }
     }
 
@@ -1380,10 +1383,10 @@ struct ProgressRow: View {
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { value in dragged = seconds(value.location.x, space.size.width) }
+                        .onChanged { value in music.dragged = seconds(value.location.x, space.size.width) }
                         .onEnded { value in
                             music.seek(to: seconds(value.location.x, space.size.width))
-                            dragged = nil
+                            music.dragged = nil
                         })
             }
             .frame(height: 12)
@@ -1489,7 +1492,6 @@ struct PillStyle: ButtonStyle {
 
 struct FilesPage: View {
     @ObservedObject var shelf: Shelf
-    @State private var overAirDrop = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1510,11 +1512,11 @@ struct FilesPage: View {
             .foregroundStyle(Color(red: 0.4, green: 0.7, blue: 1))
             .frame(width: 104)
             .frame(maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.blue.opacity(overAirDrop ? 0.4 : 0.18)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.blue.opacity(shelf.overAirDrop ? 0.4 : 0.18)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onDrop(of: [UTType.fileURL], isTargeted: $overAirDrop) { providers in
+        .onDrop(of: [UTType.fileURL], isTargeted: $shelf.overAirDrop) { providers in
             Shelf.read(providers) { urls in
                 DispatchQueue.main.async { Share.airDrop(urls) }
             }
@@ -1666,17 +1668,27 @@ struct CameraPreview: NSViewRepresentable {
     static func dismantleNSView(_ view: CameraView, coordinator: ()) { view.stop() }
 }
 
+final class CameraAccess: ObservableObject {
+    @Published var status = AVCaptureDevice.authorizationStatus(for: .video)
+
+    func ask() {
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] _ in
+            DispatchQueue.main.async { self?.status = AVCaptureDevice.authorizationStatus(for: .video) }
+        }
+    }
+}
+
 struct MirrorPage: View {
-    @State private var status = AVCaptureDevice.authorizationStatus(for: .video)
+    @ObservedObject var camera: CameraAccess
 
     var body: some View {
         ZStack {
-            if status == .authorized {
+            if camera.status == .authorized {
                 CameraPreview()
                     .frame(width: 250)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            } else if status == .notDetermined {
-                Button("Activer la caméra") { ask() }.buttonStyle(PillStyle())
+            } else if camera.status == .notDetermined {
+                Button("Activer la caméra") { camera.ask() }.buttonStyle(PillStyle())
             } else {
                 Text("Caméra non autorisée dans Réglages Système > Confidentialité et sécurité")
                     .font(.system(size: 11))
@@ -1685,21 +1697,20 @@ struct MirrorPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
-    private func ask() {
-        AVCaptureDevice.requestAccess(for: .video) { _ in
-            DispatchQueue.main.async { status = AVCaptureDevice.authorizationStatus(for: .video) }
-        }
-    }
 }
 
 // MARK: - Fenetre de reglages
+// Pas de @State dans ce fichier : il demande Xcode complet avec les outils Apple recents
+final class SettingsState: ObservableObject {
+    @Published var login = SMAppService.mainApp.status == .enabled
+    @Published var city = ""
+    @Published var cityMessage = ""
+}
+
 struct SettingsView: View {
     @ObservedObject var prefs: Prefs
     let weather: Weather
-    @State private var login = SMAppService.mainApp.status == .enabled
-    @State private var city = ""
-    @State private var cityMessage = ""
+    @ObservedObject var state: SettingsState
 
     var body: some View {
         Form {
@@ -1723,13 +1734,13 @@ struct SettingsView: View {
             }
             Section("Météo") {
                 HStack {
-                    TextField("Ville", text: $city, prompt: Text(prefs.city)).onSubmit { search() }
+                    TextField("Ville", text: $state.city, prompt: Text(prefs.city)).onSubmit { search() }
                     Button("Valider") { search() }
                 }
-                if !cityMessage.isEmpty { Text(cityMessage).foregroundStyle(.secondary) }
+                if !state.cityMessage.isEmpty { Text(state.cityMessage).foregroundStyle(.secondary) }
             }
             Section("App") {
-                Toggle("Ouvrir au démarrage du Mac", isOn: $login)
+                Toggle("Ouvrir au démarrage du Mac", isOn: $state.login)
                 Toggle("Mises à jour automatiques", isOn: $prefs.autoUpdate)
                 HStack {
                     Text("Version \(Updater.build)")
@@ -1740,7 +1751,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 460, height: 620)
-        .onChange(of: login) { _, wanted in setLogin(wanted) }
+        .onChange(of: state.login) { _, wanted in setLogin(wanted) }
     }
 
     private func setLogin(_ wanted: Bool) {
@@ -1751,15 +1762,15 @@ struct SettingsView: View {
         } catch {
             NSLog("MyNotch : ouverture au demarrage : \(error)")
         }
-        login = SMAppService.mainApp.status == .enabled
+        state.login = SMAppService.mainApp.status == .enabled
     }
 
     private func search() {
-        let name = city.trimmingCharacters(in: .whitespaces)
+        let name = state.city.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
         weather.find(name, prefs) { found in
-            cityMessage = found ? "Météo réglée sur \(prefs.city)." : "Ville introuvable."
-            if found { city = "" }
+            state.cityMessage = found ? "Météo réglée sur \(prefs.city)." : "Ville introuvable."
+            if found { state.city = "" }
         }
     }
 }
@@ -2111,7 +2122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showSettings() {
         close()
         if settingsWindow == nil {
-            let controller = NSHostingController(rootView: SettingsView(prefs: prefs, weather: model.weather))
+            let controller = NSHostingController(rootView: SettingsView(prefs: prefs, weather: model.weather, state: SettingsState()))
             let window = NSWindow(contentViewController: controller)
             window.title = "Réglages de MyNotch"
             window.styleMask = [.titled, .closable]

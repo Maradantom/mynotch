@@ -6,10 +6,20 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Outils Apple seuls, sans Xcode, comme sur un Mac normal
+        run: |
+          sudo xcode-select -s /Library/Developer/CommandLineTools
+          sw_vers; xcrun swiftc --version; xcrun --show-sdk-version
+          printf 'import SwiftUI\nstruct A: View { @State private var x = 0\n var body: some View { Button("a") { x = 1 } } }\n' > /tmp/a.swift
+          xcrun swiftc -typecheck -parse-as-library /tmp/a.swift > /tmp/a.log 2>&1 && echo "TEMOIN State passe" || { echo "TEMOIN State refuse"; grep error /tmp/a.log | head -3; }
       - name: Compiler et lancer MyNotch
         run: |
           mkdir -p /tmp/exemples && cp icone.png /tmp/exemples/Plan.png && cp README.md /tmp/exemples/Notes.md
