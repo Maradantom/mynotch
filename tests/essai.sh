@@ -80,42 +80,6 @@ open "$HOME/Applications/MyNotch.app"; sleep 9; ./souris 0 5; sleep 1.5; photo y
 ./souris -92 326 clic; sleep 1.5; screencapture -x /tmp/cap/z3-reglages.png
 ./souris 0 326 clic; sleep 1.5; screencapture -x /tmp/cap/z4-reglages.png
 ./souris 92 326 clic; sleep 1.5; screencapture -x /tmp/cap/z5-reglages.png
-# Annonce de Spotify recue sans que MyNotch soit l'app active, puis matieres
-pkill -x lecteur; pkill -x MyNotch; sleep 1; defaults write local.mynotch.app openOnHover -bool true
-cat > annonce.swift <<'S'
-import Foundation
-DistributedNotificationCenter.default().postNotificationName(Notification.Name("com.spotify.client.PlaybackStateChanged"), object: nil,
-  userInfo: ["Name": "Get Lucky (Titre modifie)", "Artist": "Inconnu", "Player State": "Playing", "Duration": 248000, "Playback Position": 60.0, "Track ID": "spotify:track:2Foc5Q5nqNiosCNqttzHof"], deliverImmediately: false)
-RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-S
-swiftc annonce.swift -o annonce
-osascript -e 'tell application "System Events" to tell every desktop to set picture to "/System/Library/CoreServices/DefaultDesktop.heic"' || true
-allure() { python3 - "$@" <<'Q'
-import json,subprocess,sys
-l=dict(scale=1.0,openRadius=26.0,flare=12.0,closedRadius=10.0,border=0.0,shadow=True); l.update(json.loads(sys.argv[1]))
-subprocess.run(['defaults','write','local.mynotch.app','look','-data',json.dumps(l).encode().hex()])
-Q
-pkill -x MyNotch; sleep 1; open "$HOME/Applications/MyNotch.app"; sleep 7; ./annonce; sleep 7; }
-allure '{}'; photo w1-origine; ./souris 0 5; sleep 2; photo w2-ouverte; ./souris 0 600; sleep 1
-top -l 2 -s 5 -pid "$(pgrep -x MyNotch)" -stats cpu | tail -1 | sed 's/^/PROCESSEUR ferme en musique /'
-allure '{"opacity":0.15,"liquid":1.0}'; ./souris 0 5; sleep 2; photo w3-verre; ./souris 0 600; sleep 1
-allure '{"opacity":0.15,"liquid":0.4}'; ./souris 0 5; sleep 2; photo w3b-verre-doux; ./souris 0 600; sleep 1
-allure '{"opacity":0.15,"liquid":0.0,"border":3.0}'; ./souris 0 5; sleep 2; photo w3c-flou; ./souris 0 600; sleep 1
-allure '{"fillRed":0.9,"fillGreen":0.86,"fillBlue":0.79,"opacity":1.0,"fillWhenClosed":true}'; photo w4-sable-fermee; ./souris 0 5; sleep 2; photo w5-sable; ./souris 0 600
 pgrep -x MyNotch && echo "TOUJOURS OUVERT"
 ps -o %cpu,rss,command -p "$(pgrep -x MyNotch)"
 cat lecteur.log
-for f in /tmp/cap/*.png; do
-  python3 - "$f" <<'P'
-import subprocess,sys,base64,re
-f=sys.argv[1]
-o=subprocess.run(['sips','-g','pixelWidth','-g','pixelHeight',f],capture_output=True,text=True).stdout
-w,h=map(int,re.findall(r': (\d+)',o))
-s=f.replace('.png','.jpg')
-subprocess.run(['sips','-c',str(min(h,900 if 'reglages' in f else 330)),'1000','--cropOffset','1',str((w-1000)//2),'-s','format','jpeg','-s','formatOptions','70',f,'--out',s],capture_output=True)
-b=base64.b64encode(open(s,'rb').read()).decode()
-n=f.split('/')[-1][:-4]
-print('TAILLE',n,w,h)
-for i in range(0,len(b),4000): print('IMG',n,b[i:i+4000])
-P
-done

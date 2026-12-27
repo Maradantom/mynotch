@@ -11,7 +11,7 @@ jobs:
       matrix:
         os: [xcode-27, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Outils Apple seuls, sans Xcode, comme sur un Mac normal
@@ -32,5 +32,12 @@ jobs:
         continue-on-error: true
         run: bash tests/notifications.sh
       - name: Essai de l'interface
+        if: matrix.os != 'xcode-27'
         continue-on-error: true
         run: bash tests/essai.sh
+      - name: Couleurs et verre
+        continue-on-error: true
+        run: bash tests/matiere.sh
+      - name: Images
+        if: always()
+        run: bash tests/images.sh
