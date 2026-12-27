@@ -70,16 +70,16 @@ pkill -x MyNotch; sleep 1
 defaults write local.mynotch.app openOnHover -bool false; defaults write local.mynotch.app sideWidget month
 python3 - <<'Q'
 import json,subprocess
-l=dict(scale=1.1,openRadius=40.0,flare=16.0,closedWidth=0.0,closedHeight=0.0,closedRadius=12.0,border=1.5,borderOpacity=0.6,borderFromMusic=True,borderWhenClosed=True,red=1.0,green=1.0,blue=1.0,shadow=True)
+l=dict(scale=1.1,openRadius=40.0,flare=16.0,closedWidth=0.0,closedHeight=0.0,closedRadius=12.0,border=1.5,borderOpacity=0.6,borderFromMusic=True,borderWhenClosed=True,red=1.0,green=1.0,blue=1.0,shadow=True,opacity=0.7)
 subprocess.run(['defaults','write','local.mynotch.app','look','-data',json.dumps(l).encode().hex()])
 Q
 open "$HOME/Applications/MyNotch.app"; sleep 9; ./souris 0 5; sleep 1.5; photo y1-survol-ferme; ./souris 0 5 clic; sleep 1.5; ./souris 0 700; sleep 2; photo y2-reste-ouverte
 ./souris 0 700 clic; sleep 1; photo y3-clic-ailleurs; ./souris 0 10 clic; sleep 1; ./souris 0 700; sleep 1; photo y4-refermee
-./souris 0 5 clic; sleep 1.5; ./souris 356 14 clic; sleep 2.5; screencapture -x /tmp/cap/z1-reglages.png
-./souris 183 362 clic; sleep 1.5; screencapture -x /tmp/cap/z2-reglages.png
-./souris -96 330 clic; sleep 1.5; screencapture -x /tmp/cap/z3-reglages.png
-./souris 0 330 clic; sleep 1.5; screencapture -x /tmp/cap/z4-reglages.png
-./souris 96 330 clic; sleep 1.5; screencapture -x /tmp/cap/z5-reglages.png
+./souris 0 5 clic; sleep 1.5; ./souris 335 14 clic; sleep 2.5; screencapture -x /tmp/cap/z1-reglages.png
+./souris 180 386 clic; sleep 1.5; screencapture -x /tmp/cap/z2-reglages.png
+./souris -92 353 clic; sleep 1.5; screencapture -x /tmp/cap/z3-reglages.png
+./souris 0 353 clic; sleep 1.5; screencapture -x /tmp/cap/z4-reglages.png
+./souris 92 353 clic; sleep 1.5; screencapture -x /tmp/cap/z5-reglages.png
 pgrep -x MyNotch && echo "TOUJOURS OUVERT"
 ps -o %cpu,rss,command -p "$(pgrep -x MyNotch)"
 cat lecteur.log
