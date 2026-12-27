@@ -3,8 +3,8 @@
 # Installe uniquement dans ~/Applications/MyNotch.app
 # Desinstaller : quitter MyNotch puis mettre ce fichier .app a la corbeille.
 set -euo pipefail
-BUILD=7
-VERSION=1.3
+BUILD=8
+VERSION=1.4
 
 if [ "$(uname)" != "Darwin" ]; then
   echo "Ce script fonctionne uniquement sur un Mac."; exit 1
@@ -59,6 +59,15 @@ struct Look: Codable, Equatable {
     var blue = 1.0
     var shadow = true
     var opacity = 1.0        // fond de l'encoche ouverte
+    var liquid = 0.0         // 0 : flou simple, 1 : verre liquide
+    var fillRed = 0.0
+    var fillGreen = 0.0
+    var fillBlue = 0.0
+    var fillWhenClosed = false
+
+    var fill: Color { Color(.sRGB, red: fillRed, green: fillGreen, blue: fillBlue, opacity: 1) }
+    // Fond clair : les textes passent en noir
+    var isLight: Bool { opacity > 0.3 && 0.299 * fillRed + 0.587 * fillGreen + 0.114 * fillBlue > 0.6 }
 
     var color: Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: 1) }
 
@@ -79,6 +88,7 @@ struct Look: Codable, Equatable {
         copy.closedHeight = closedHeight
         copy.closedRadius = closedRadius
         copy.borderWhenClosed = borderWhenClosed
+        copy.fillWhenClosed = fillWhenClosed
         return copy == self
     }
 }
@@ -103,6 +113,11 @@ extension Look {
         blue = try box.decodeIfPresent(Double.self, forKey: .blue) ?? blue
         shadow = try box.decodeIfPresent(Bool.self, forKey: .shadow) ?? shadow
         opacity = try box.decodeIfPresent(Double.self, forKey: .opacity) ?? opacity
+        liquid = try box.decodeIfPresent(Double.self, forKey: .liquid) ?? liquid
+        fillRed = try box.decodeIfPresent(Double.self, forKey: .fillRed) ?? fillRed
+        fillGreen = try box.decodeIfPresent(Double.self, forKey: .fillGreen) ?? fillGreen
+        fillBlue = try box.decodeIfPresent(Double.self, forKey: .fillBlue) ?? fillBlue
+        fillWhenClosed = try box.decodeIfPresent(Bool.self, forKey: .fillWhenClosed) ?? fillWhenClosed
     }
 }
 
@@ -226,7 +241,6 @@ enum LiveState: Equatable {
     case timer
     case music
     case track
-    case message    // notification affichee
     case waiting    // alertes repliees, en attente d'une reponse
 }
 
@@ -260,7 +274,7 @@ final class NotchModel: ObservableObject {
     @Published var hasRealNotch = true
 
     static let baseWidth: CGFloat = 660
-    static let openContent: CGFloat = 166
+    static let openContent: CGFloat = 148
     static let maxScale: CGFloat = 1.5
 
     var scale: CGFloat { min(NotchModel.maxScale, max(0.8, CGFloat(prefs.look.scale))) }
@@ -271,6 +285,14 @@ final class NotchModel: ObservableObject {
         return max(NotchModel.baseWidth * scale, notch.width + max(tabs, 130) * 2)
     }
 
+    // Marges mesurees depuis la bordure
+    var margin: CGFloat { Design.margin + CGFloat(prefs.look.border) }
+    var innerRadius: CGFloat { max(4, CGFloat(prefs.look.openRadius) / scale - margin) }
+    var barHeight: CGFloat { notch.height + CGFloat(prefs.look.closedHeight) }
+    var closedInset: CGFloat { Design.closedMargin + (prefs.look.borderWhenClosed ? CGFloat(prefs.look.border) : 0) }
+    var closedArt: CGFloat { max(10, barHeight - Design.closedMargin - closedInset) }
+    var closedArtRadius: CGFloat { max(3, CGFloat(prefs.look.closedRadius) - closedInset) }
+
     var openSize: CGSize { CGSize(width: openWidth, height: notch.height + NotchModel.openContent * scale) }
 
     private var noticeWork: DispatchWorkItem?
@@ -279,9 +301,8 @@ final class NotchModel: ObservableObject {
     init(prefs: Prefs) { self.prefs = prefs }
 
     var live: LiveState {
-        if inbox.expanded, !inbox.messages.isEmpty { return .message }
         if let notice = notice { return .notice(notice) }
-        if !inbox.messages.isEmpty { return .waiting }
+        if !inbox.messages.isEmpty && !inbox.expanded { return .waiting }
         if countdown.isActive { return .timer }
         if prefs.liveMusic && music.hasTrack && music.playing {
             return showingTrack ? .track : .music
@@ -296,8 +317,7 @@ final class NotchModel: ObservableObject {
         case .idle: return 0
         case .notice: return 112
         case .timer: return 60
-        case .music, .track, .waiting: return notch.height + 8
-        case .message: return max(100, (400 - notch.width) / 2)
+        case .music, .track, .waiting: return closedInset + closedArt + Design.closedMargin
         }
     }
 
@@ -306,11 +326,10 @@ final class NotchModel: ObservableObject {
             return openSize
         }
         var width = notch.width + CGFloat(prefs.look.closedWidth) + sideWidth * 2
-        var height = notch.height + CGFloat(prefs.look.closedHeight)
+        var height = barHeight
         if live == .track { height += 28 }
         if case .notice(let notice) = live, !notice.detail.isEmpty { height += 28 }
-        if live == .message { height += inbox.messages.first?.actions.isEmpty == false ? 94 : 58 }
-        if hovering { width += 10; height += 4 }
+        if hovering { width += 8; height += 4 }
         return CGSize(width: width, height: height)
     }
 
@@ -350,6 +369,8 @@ final class MusicCenter: ObservableObject {
     private var buffer = Data()
     private var lastBridge = Date.distantPast
     private var stopped = false
+    private var covers: [String: (NSImage, Color)] = [:]
+    private var spotifyTracks: [String: String] = [:]
     private let readQueue = DispatchQueue(label: "mynotch.musique")
     var onTrackChange: (() -> Void)?
     var onChange: (() -> Void)?
@@ -421,6 +442,7 @@ final class MusicCenter: ObservableObject {
             } catch (e) {}
           }
         }
+        else { sentArt = ''; }
       } catch (e) {}
       const line = $(JSON.stringify(r) + '\\n');
       out.writeData(line.dataUsingEncoding(4));
@@ -432,10 +454,24 @@ final class MusicCenter: ObservableObject {
         launchReader()
         let center = DistributedNotificationCenter.default()
         for name in ["com.spotify.client.PlaybackStateChanged", "com.apple.Music.playerInfo"] {
-            center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] note in
-                let info = note.userInfo ?? [:]
-                DispatchQueue.main.async { self?.fallback(info, name) }
+            // Sans « deliverImmediately », macOS garde ces annonces jusqu'a ce que MyNotch soit l'app active
+            center.addObserver(self, selector: #selector(playerChanged(_:)), name: Notification.Name(name), object: nil,
+                               suspensionBehavior: .deliverImmediately)
+        }
+    }
+
+    @objc private func playerChanged(_ note: Notification) {
+        let info = note.userInfo ?? [:]
+        let name = note.name.rawValue
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            // L'identifiant Spotify donne la bonne pochette a coup sur
+            if let id = info["Track ID"] as? String, id.hasPrefix("spotify:track:"), let song = info["Name"] as? String {
+                self.spotifyTracks[song] = id
+                if self.spotifyTracks.count > 100 { self.spotifyTracks = [song: id] }
             }
+            self.fallback(info, name)
+            if self.artwork == nil, self.hasTrack { self.findArtwork() }
         }
     }
 
@@ -503,10 +539,7 @@ final class MusicCenter: ObservableObject {
         let app = (json["parent"] as? String) ?? (json["app"] as? String) ?? ""
         update(title: newTitle, artist: newArtist, playing: isPlaying,
                duration: json["duration"] as? Double ?? 0, elapsed: place, app: app)
-        if let image = image {
-            artwork = image
-            tint = color ?? .white
-        }
+        if let image = image { setArtwork(image, color, for: key) }
     }
 
     // Secours sans autorisation : Spotify et Musique annoncent eux-memes leurs changements
@@ -552,43 +585,102 @@ final class MusicCenter: ObservableObject {
         if changed || resumed { onChange?() }
     }
 
-    // macOS ne transmet pas toujours la pochette : on la cherche dans le catalogue public d'Apple
-    private func findArtwork() {
-        let wantedTitle = title
-        let wantedArtist = artist
-        guard UserDefaults.standard.object(forKey: "onlineArtwork") as? Bool ?? true, !wantedArtist.isEmpty else { return }
-        var parts = URLComponents(string: "https://itunes.apple.com/search")
-        parts?.queryItems = [URLQueryItem(name: "term", value: "\(wantedArtist) \(wantedTitle)"),
-                             URLQueryItem(name: "media", value: "music"), URLQueryItem(name: "entity", value: "song"),
-                             URLQueryItem(name: "country", value: "FR"), URLQueryItem(name: "limit", value: "8")]
-        guard let url = parts?.url else { return }
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            let songs = json?["results"] as? [[String: Any]] ?? []
-            // Titre et artiste doivent correspondre, pour ne pas afficher une mauvaise pochette
-            let song = songs.first {
-                MusicCenter.matches($0["trackName"] as? String ?? "", wantedTitle)
-                    && MusicCenter.matches($0["artistName"] as? String ?? "", wantedArtist)
+    private var key: String { title + "|" + artist }
+
+    private func setArtwork(_ image: NSImage, _ color: Color?, for wanted: String) {
+        if covers.count > 60 { covers.removeAll() }
+        covers[wanted] = (image, color ?? .white)
+        guard wanted == key else { return }
+        artwork = image
+        tint = color ?? .white
+    }
+
+    // macOS ne transmet pas toujours la pochette. Dans l'ordre : deja vue, Spotify, Apple Music, Deezer.
+    private func findArtwork(attempt: Int = 0) {
+        let wanted = key
+        if let known = covers[wanted] {
+            artwork = known.0
+            tint = known.1
+            return
+        }
+        guard UserDefaults.standard.object(forKey: "onlineArtwork") as? Bool ?? true else { return }
+        let song = title
+        let singer = artist
+        var sources: [(@escaping (String?) -> Void) -> Void] = []
+        if let id = spotifyTracks[song] { sources.append { MusicCenter.spotify(id, $0) } }
+        if !singer.isEmpty {
+            sources.append { MusicCenter.apple(song, singer, $0) }
+            sources.append { MusicCenter.deezer(song, singer, $0) }
+        }
+        tryNext(sources, wanted)
+        // Reseau lent ou annonce en retard : deux nouveaux essais
+        if attempt < 2 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 4 : 12)) { [weak self] in
+                guard let self = self, self.key == wanted, self.artwork == nil else { return }
+                self.findArtwork(attempt: attempt + 1)
             }
-            guard let small = song?["artworkUrl100"] as? String,
-                  let large = URL(string: small.replacingOccurrences(of: "100x100", with: "300x300")) else { return }
-            URLSession.shared.dataTask(with: large) { bytes, _, _ in
-                guard let bytes = bytes, let image = NSImage(data: bytes) else { return }
-                let color = MusicCenter.averageColor(image)
+        }
+    }
+
+    private func tryNext(_ sources: [(@escaping (String?) -> Void) -> Void], _ wanted: String) {
+        guard let source = sources.first else { return }
+        let rest = Array(sources.dropFirst())
+        source { [weak self] address in
+            guard let address = address, let url = URL(string: address), url.scheme == "https" else {
+                DispatchQueue.main.async { self?.tryNext(rest, wanted) }
+                return
+            }
+            URLSession.shared.dataTask(with: url) { bytes, _, _ in
+                let image = bytes.flatMap { NSImage(data: $0) }
+                let color = image.flatMap { MusicCenter.averageColor($0) }
                 DispatchQueue.main.async {
-                    guard let self = self, self.title == wantedTitle, self.artist == wantedArtist, self.artwork == nil else { return }
-                    self.artwork = image
-                    self.tint = color ?? .white
+                    guard let self = self, self.key == wanted, self.artwork == nil else { return }
+                    if let image = image { self.setArtwork(image, color, for: wanted) } else { self.tryNext(rest, wanted) }
                 }
             }.resume()
+        }
+    }
+
+    private static func fetch(_ address: String, _ query: [String: String], _ done: @escaping ([String: Any]?) -> Void) {
+        var parts = URLComponents(string: address)
+        parts?.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let url = parts?.url else { done(nil); return }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            done(data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
         }.resume()
+    }
+
+    private static func spotify(_ id: String, _ done: @escaping (String?) -> Void) {
+        fetch("https://open.spotify.com/oembed", ["url": id]) { done($0?["thumbnail_url"] as? String) }
+    }
+
+    // Titre et artiste doivent correspondre, pour ne pas afficher une mauvaise pochette
+    private static func apple(_ title: String, _ artist: String, _ done: @escaping (String?) -> Void) {
+        fetch("https://itunes.apple.com/search", ["term": "\(artist) \(title)", "media": "music", "entity": "song", "country": "FR", "limit": "8"]) { json in
+            let songs = json?["results"] as? [[String: Any]] ?? []
+            let song = songs.first { matches($0["trackName"] as? String ?? "", title) && matches($0["artistName"] as? String ?? "", artist) }
+            done((song?["artworkUrl100"] as? String)?.replacingOccurrences(of: "100x100", with: "400x400"))
+        }
+    }
+
+    private static func deezer(_ title: String, _ artist: String, _ done: @escaping (String?) -> Void) {
+        fetch("https://api.deezer.com/search", ["q": "\(artist) \(title)", "limit": "8"]) { json in
+            let songs = json?["data"] as? [[String: Any]] ?? []
+            let song = songs.first {
+                let singer = ($0["artist"] as? [String: Any])?["name"] as? String ?? ""
+                return matches($0["title"] as? String ?? "", title) && matches(singer, artist)
+            }
+            done((song?["album"] as? [String: Any])?["cover_big"] as? String)
+        }
     }
 
     private static func matches(_ first: String, _ second: String) -> Bool {
         func clean(_ text: String) -> String {
             let plain = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "fr_FR"))
             // Ignore ce qui suit une parenthese ou un tiret : (feat. X), - Remastered
-            let short = plain.components(separatedBy: " (")[0].components(separatedBy: " - ")[0]
+            // et les artistes invites : A, B ou A feat. B
+            var short = plain
+            for mark in [" (", " [", " - ", " feat", " ft.", ", ", " & ", " x "] { short = short.components(separatedBy: mark)[0] }
             return String(short.filter { $0.isLetter || $0.isNumber })
         }
         let a = clean(first), b = clean(second)
@@ -1892,6 +1984,7 @@ final class Inbox: ObservableObject {
     @Published var expanded = false
     @Published var trusted = AXIsProcessTrusted()
     var hovering = false
+    var cardHeight: CGFloat = 80
     var hidesBanner = true
     var onChange: (() -> Void)?
 
@@ -2142,6 +2235,12 @@ final class Inbox: ObservableObject {
         if changed { onChange?() }
     }
 
+    // Range la carte sans fermer la notification
+    func fold() {
+        expanded = false
+        onChange?()
+    }
+
     private func drop(_ message: Message) {
         messages.removeAll { $0.id == message.id }
         if messages.isEmpty { expanded = false }
@@ -2166,64 +2265,206 @@ final class Inbox: ObservableObject {
     }
 }
 
+// MARK: - Regles de design
+// Un arrondi interieur vaut l'arrondi exterieur moins la marge : 6 + 4 = 10.
+enum Design {
+    static let margin: CGFloat = 14        // encoche ouverte : cotes et bas
+    static let top: CGFloat = 4
+    static let closedMargin: CGFloat = 4   // encoche fermee
+    // Mis a jour par RootView avant de dessiner le contenu
+    static var ink = Color.white
+    static var inner: CGFloat = 12
+}
+
+// Verre d'Apple (macOS 26 et plus), flou classique avant
+struct GlassView: NSViewRepresentable {
+    let radius: CGFloat
+
+    func makeNSView(context: Context) -> NSView {
+        if let kind = NSClassFromString("NSGlassEffectView") as? NSView.Type {
+            let view = kind.init(frame: .zero)
+            // Style transparent, celui qui deforme le plus le fond
+            if view.responds(to: NSSelectorFromString("setStyle:")) { view.setValue(1, forKey: "style") }
+            return view
+        }
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        if view.responds(to: NSSelectorFromString("setCornerRadius:")) { view.setValue(radius, forKey: "cornerRadius") }
+    }
+}
+
+// Matiere de l'encoche : couleur, transparence et effet liquide
+struct NotchFill: View {
+    let shape: AnyShape
+    let edge: AnyShape
+    let look: Look
+    let custom: Bool
+    let radius: CGFloat
+    var topExtra: CGFloat = 0
+
+    var body: some View {
+        if custom {
+            ZStack {
+                if look.opacity < 1 {
+                    if look.liquid < 1 { BlurView(light: look.isLight).opacity(1 - look.liquid).clipShape(shape) }
+                    if look.liquid > 0 {
+                        GlassView(radius: radius).padding(.top, -topExtra).opacity(look.liquid).clipShape(shape)
+                    }
+                }
+                shape.fill(look.fill.opacity(look.opacity))
+                if look.opacity < 1 && look.liquid > 0 {
+                    // Reflet du haut et tranche lumineuse
+                    shape.fill(LinearGradient(colors: [.white.opacity(0.16 * look.liquid), .clear], startPoint: .top, endPoint: .center))
+                    edge.stroke(LinearGradient(colors: [.white.opacity(0.15 * look.liquid), .white.opacity(0.6 * look.liquid)],
+                                               startPoint: .top, endPoint: .bottom), lineWidth: 1.5)
+                }
+            }
+        } else {
+            shape.fill(Color.black)
+        }
+    }
+}
+
+// MARK: - Notification facon Dynamic Island
+// Elle se detache de l'encoche comme une goutte, puis flotte dessous.
+struct IslandMorph: ViewModifier {
+    let progress: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(x: 0.35 + 0.65 * progress, y: 0.25 + 0.75 * progress, anchor: .top)
+            .offset(y: -46 * (1 - progress))
+            .blur(radius: 10 * (1 - progress))
+            .opacity(Double(min(1, progress * 1.6)))
+    }
+}
+
+struct IslandView: View {
+    @ObservedObject var inbox: Inbox
+    @ObservedObject var prefs: Prefs
+    static let width: CGFloat = 372
+    static let gap: CGFloat = 8
+    static let radius: CGFloat = 26
+    static let margin: CGFloat = 12
+
+    private var shape: AnyShape { AnyShape(RoundedRectangle(cornerRadius: IslandView.radius, style: .continuous)) }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if inbox.expanded, let message = inbox.messages.first {
+                card(message)
+                    .id(message.id)
+                    .transition(.modifier(active: IslandMorph(progress: 0), identity: IslandMorph(progress: 1)))
+            }
+        }
+        .animation(.spring(response: 0.5, dampingFraction: 0.7), value: inbox.expanded)
+        .animation(.spring(response: 0.5, dampingFraction: 0.7), value: inbox.messages.first?.id)
+    }
+
+    private func card(_ message: Message) -> some View {
+        MessageCard(inbox: inbox, message: message, ink: prefs.look.isLight ? .black : .white)
+            .padding(IslandView.margin)
+            .frame(width: IslandView.width)
+            .background(NotchFill(shape: shape, edge: shape, look: prefs.look, custom: true, radius: IslandView.radius))
+            .clipShape(shape)
+            .background(alignment: .bottom) {
+                // Les autres notifications depassent un peu dessous
+                if inbox.messages.count > 1 {
+                    shape.fill(Color(white: 0.2)).frame(width: IslandView.width - 32, height: 50).offset(y: 7)
+                }
+            }
+            .background(GeometryReader { space in
+                Color.clear
+                    .onAppear { inbox.cardHeight = space.size.height }
+                    .onChange(of: space.size.height) { _, height in inbox.cardHeight = height }
+            })
+            .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+            .padding(.top, IslandView.gap)
+    }
+}
+
 struct MessageCard: View {
     @ObservedObject var inbox: Inbox
     let message: Message
+    let ink: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                if let icon = message.icon {
-                    Image(nsImage: icon).resizable().frame(width: 36, height: 36)
-                } else {
-                    Image(systemName: "bell.badge.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.orange)
-                        .frame(width: 36, height: 36)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.12)))
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(message.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Text(message.body).font(.system(size: 11)).foregroundStyle(.white.opacity(0.75)).lineLimit(2)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                icon
+                VStack(alignment: .leading, spacing: 1) {
+                    if !message.app.isEmpty {
+                        Text(message.app).font(.system(size: 10, weight: .medium)).foregroundStyle(ink.opacity(0.55)).lineLimit(1)
+                    }
+                    Text(message.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    if !message.body.isEmpty {
+                        Text(message.body).font(.system(size: 12)).foregroundStyle(ink.opacity(0.75)).lineLimit(2)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button { inbox.close(message) } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .frame(width: 20, height: 20)
-                        .background(Circle().fill(Color.white.opacity(0.14)))
-                        .contentShape(Circle())
+                VStack(spacing: 6) {
+                    Button { inbox.close(message) } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(ink.opacity(0.7))
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(ink.opacity(0.14)))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Fermer la notification")
+                    if inbox.messages.count > 1 {
+                        Text("+\(inbox.messages.count - 1)").font(.system(size: 10, weight: .semibold)).foregroundStyle(ink.opacity(0.6))
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Fermer la notification")
             }
             if !message.actions.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(message.actions) { action in
-                        Button(action.label) { inbox.perform(action, message) }.buttonStyle(PillStyle())
+                        Button(action.label) { inbox.perform(action, message) }.buttonStyle(PillStyle(tint: ink))
                     }
                 }
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(ink)
         .contentShape(Rectangle())
         .onTapGesture { inbox.open(message) }
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var icon: some View {
+        if let image = message.icon {
+            Image(nsImage: image).resizable().frame(width: 44, height: 44)
+        } else {
+            Image(systemName: "bell.badge.fill")
+                .font(.system(size: 18))
+                .foregroundStyle(.orange)
+                .frame(width: 44, height: 44)
+                .background(RoundedRectangle(cornerRadius: IslandView.radius - IslandView.margin, style: .continuous).fill(ink.opacity(0.12)))
+        }
     }
 }
 
 // Fond flou visible quand l'encoche ouverte est transparente
 struct BlurView: NSViewRepresentable {
+    var light = false
+
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
-        view.appearance = NSAppearance(named: .darkAqua)
         return view
     }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+    }
 }
 
 // MARK: - Forme de l'encoche
@@ -2310,7 +2551,7 @@ struct RootView: View {
     }
 
     private var radius: CGFloat {
-        let wanted = CGFloat(model.isOpen ? prefs.look.openRadius : prefs.look.closedRadius + (model.live == .track ? 6 : 0) + (model.live == .message ? 12 : 0))
+        let wanted = CGFloat(model.isOpen ? prefs.look.openRadius : prefs.look.closedRadius + (model.live == .track ? 6 : 0))
         return min(wanted, model.size.height / 2)
     }
 
@@ -2319,20 +2560,32 @@ struct RootView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        // Couleur des textes et arrondis interieurs, avant de dessiner le contenu
+        Design.ink = light ? .black : .white
+        Design.inner = model.innerRadius
+        return VStack(spacing: 0) {
             notchBody
+            // Derriere l'encoche : la notification semble en sortir
+            IslandView(inbox: model.inbox, prefs: prefs).zIndex(-1)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, light ? .light : .dark)
     }
+
+    private var custom: Bool { model.isOpen || prefs.look.fillWhenClosed }
+    private var light: Bool { custom && prefs.look.isLight }
+    private var faint: Bool { custom && prefs.look.opacity < 0.5 }
 
     private var notchBody: some View {
         ZStack(alignment: .top) {
-            if model.isOpen && prefs.look.opacity < 1 { BlurView().clipShape(shape) }
-            shape.fill(Color.black.opacity(model.isOpen ? prefs.look.opacity : 1))
+            NotchFill(shape: AnyShape(shape), edge: AnyShape(NotchOutline(top: flare, bottom: radius)), look: prefs.look,
+                      custom: custom, radius: radius, topExtra: 60)
+            // Fond tres transparent : une ombre fine garde les textes lisibles
             content
+                .id(light)
+                .shadow(color: (light ? Color.white : Color.black).opacity(faint ? 0.45 : 0), radius: 1.5)
         }
         .frame(width: model.size.width + flare * 2, height: model.size.height)
         .overlay {
@@ -2348,7 +2601,6 @@ struct RootView: View {
         .onTapGesture {
             guard !model.isOpen else { return }
             switch model.live {
-            case .message: if let message = model.inbox.messages.first { model.inbox.open(message) }
             case .waiting: model.inbox.expand(8)
             default: actions.open(nil)
             }
@@ -2370,29 +2622,12 @@ struct RootView: View {
     @ViewBuilder private var content: some View {
         if model.isOpen {
             OpenView(model: model, power: model.power, prefs: model.prefs, actions: actions)
-                .overlay(alignment: .bottom) { OpenMessage(inbox: model.inbox) }
                 // Taille finale des le depart : rien ne se deforme pendant l'animation
                 .frame(width: model.openSize.width, height: model.openSize.height)
                 .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
         } else {
             ClosedView(model: model, music: model.music, countdown: model.countdown, inbox: model.inbox)
                 .transition(.opacity)
-        }
-    }
-}
-
-// Notification recue pendant que l'encoche est ouverte
-struct OpenMessage: View {
-    @ObservedObject var inbox: Inbox
-
-    var body: some View {
-        if inbox.expanded, let message = inbox.messages.first {
-            MessageCard(inbox: inbox, message: message)
-                .padding(12)
-                .frame(width: 420)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: 0.16)))
-                .shadow(color: .black.opacity(0.5), radius: 10)
-                .padding(.bottom, 14)
         }
     }
 }
@@ -2418,20 +2653,14 @@ struct ClosedView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                left.frame(width: model.sideWidth, height: model.notch.height)
-                Color.clear.frame(width: model.notch.width, height: model.notch.height)
-                right.frame(width: model.sideWidth, height: model.notch.height)
-            }
-            if model.live == .message, let message = inbox.messages.first {
-                MessageCard(inbox: inbox, message: message)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                    .id(message.id)
+                left.frame(width: model.sideWidth, height: model.barHeight)
+                Color.clear.frame(width: model.notch.width + CGFloat(model.prefs.look.closedWidth), height: model.barHeight)
+                right.frame(width: model.sideWidth, height: model.barHeight)
             }
             if case .notice(let notice) = model.live, !notice.detail.isEmpty {
                 Text(notice.detail)
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(Design.ink.opacity(0.85))
                     .lineLimit(1)
                     .padding(.horizontal, 18)
                     .frame(height: 22)
@@ -2439,7 +2668,7 @@ struct ClosedView: View {
             if model.live == .track {
                 Text(music.artist.isEmpty ? music.title : "\(music.title) · \(music.artist)")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(Design.ink.opacity(0.9))
                     .lineLimit(1)
                     .padding(.horizontal, 18)
                     .frame(height: 22)
@@ -2457,21 +2686,14 @@ struct ClosedView: View {
                 if let image = notice.image {
                     Image(nsImage: image).resizable().frame(width: 18, height: 18)
                 } else {
-                    Image(systemName: notice.icon).foregroundStyle(notice.tint)
+                    Image(systemName: notice.icon).foregroundStyle(notice.tint == .white ? Design.ink : notice.tint)
                 }
                 Text(notice.text).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.leading, 12)
-        case .message:
-            Text(inbox.messages.first?.app ?? "")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white.opacity(0.6))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 18)
+            .foregroundStyle(Design.ink)
+            .padding(.leading, max(10, (model.barHeight - 12) / 2))
         case .waiting:
             Image(systemName: "bell.badge.fill").font(.system(size: 12)).foregroundStyle(.orange)
         case .timer:
@@ -2479,7 +2701,11 @@ struct ClosedView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.orange)
         case .music, .track:
-            Artwork(music: music, side: model.notch.height - 12, radius: 5)
+            // Meme ecart a gauche, en bas et en haut ; arrondi concentrique
+            Artwork(music: music, side: model.closedArt, radius: model.closedArtRadius)
+                .padding(.leading, model.closedInset)
+                .padding(.top, Design.closedMargin)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -2491,29 +2717,26 @@ struct ClosedView: View {
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 if let level = notice.level {
-                    LevelBar(level: level, tint: notice.tint).frame(width: 74, height: 5)
+                    LevelBar(level: level, tint: notice.tint == .white ? Design.ink : notice.tint).frame(width: 74, height: 5)
                 } else {
                     Text(notice.value).lineLimit(1).monospacedDigit()
                 }
             }
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(notice.tint)
-            .padding(.trailing, 14)
-        case .message:
-            Text(inbox.messages.count > 1 ? "+ \(inbox.messages.count - 1)" : "")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, 18)
+            .foregroundStyle(notice.tint == .white ? Design.ink : notice.tint)
+            .padding(.trailing, max(10, (model.barHeight - 12) / 2))
         case .waiting:
-            Text("\(inbox.messages.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+            Text("\(inbox.messages.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Design.ink)
         case .timer:
             Text(countdown.text)
                 .font(.system(size: 12, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(.orange)
         case .music, .track:
-            Equalizer(playing: music.playing || model.preview == .closed, tint: music.tint).frame(width: 18, height: 13)
+            Equalizer(playing: music.playing || model.preview == .closed, tint: music.artwork == nil ? Design.ink : music.tint)
+                .frame(width: 16, height: 12)
+                .padding(.trailing, max(6, (model.barHeight - 12) / 2))
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 }
@@ -2525,7 +2748,7 @@ struct LevelBar: View {
     var body: some View {
         GeometryReader { space in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.2))
+                Capsule().fill(Design.ink.opacity(0.2))
                 Capsule().fill(tint).frame(width: space.size.width * CGFloat(min(1, max(0, level))))
             }
         }
@@ -2576,10 +2799,10 @@ struct Artwork: View {
             } else if let icon = music.appIcon {
                 Image(nsImage: icon).resizable().scaledToFit()
             } else {
-                Color.white.opacity(0.1)
+                Design.ink.opacity(0.1)
                 Image(systemName: "music.note")
                     .font(.system(size: side * 0.4))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Design.ink.opacity(0.5))
             }
         }
         .frame(width: side, height: side)
@@ -2605,17 +2828,16 @@ struct OpenView: View {
                     .accessibilityLabel("Refermer l'encoche")
                 status
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, model.margin)
             .frame(height: model.notch.height)
             page
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
-                .padding(.bottom, 16)
+                .padding([.horizontal, .bottom], model.margin)
+                .padding(.top, Design.top)
                 .frame(width: model.openWidth / model.scale, height: NotchModel.openContent)
                 .scaleEffect(model.scale, anchor: .topLeading)
                 .frame(width: model.openWidth, height: NotchModel.openContent * model.scale, alignment: .topLeading)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Design.ink)
     }
 
     private func selected(_ tab: NotchTab) -> Bool {
@@ -2629,8 +2851,8 @@ struct OpenView: View {
                     Image(systemName: tab.icon)
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: 28, height: 22)
-                        .foregroundStyle(.white.opacity(selected(tab) ? 1 : 0.5))
-                        .background(Capsule().fill(Color.white.opacity(selected(tab) ? 0.16 : 0)))
+                        .foregroundStyle(Design.ink.opacity(selected(tab) ? 1 : 0.5))
+                        .background(Capsule().fill(Design.ink.opacity(selected(tab) ? 0.16 : 0)))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2648,13 +2870,13 @@ struct OpenView: View {
                     Image(systemName: power.icon)
                 }
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(Design.ink.opacity(0.75))
             }
             if !prefs.openOnHover {
                 Button(action: actions.close) {
                     Image(systemName: "chevron.up")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Design.ink.opacity(0.6))
                         .frame(width: 20, height: 22)
                         .contentShape(Rectangle())
                 }
@@ -2665,7 +2887,7 @@ struct OpenView: View {
             Button(action: actions.settings) {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Design.ink.opacity(0.6))
                     .frame(width: 24, height: 22)
                     .contentShape(Rectangle())
             }
@@ -2695,10 +2917,10 @@ struct HomePage: View {
     @ObservedObject var prefs: Prefs
 
     var body: some View {
-        HStack(spacing: 18) {
-            MusicPanel(music: model.music, routes: model.routes).frame(maxWidth: .infinity)
+        HStack(spacing: 16) {
+            MusicPanel(music: model.music, routes: model.routes, side: NotchModel.openContent - Design.top - model.margin, radius: model.innerRadius).frame(maxWidth: .infinity)
             if prefs.sideWidget != .none {
-                Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1)
+                Rectangle().fill(Design.ink.opacity(0.12)).frame(width: 1)
                 side.frame(width: 210)
             }
         }
@@ -2716,10 +2938,12 @@ struct HomePage: View {
 struct MusicPanel: View {
     @ObservedObject var music: MusicCenter
     @ObservedObject var routes: AudioRoutes
+    let side: CGFloat
+    let radius: CGFloat
 
     var body: some View {
         HStack(spacing: 14) {
-            Button { music.openSource() } label: { Artwork(music: music, side: 96, radius: 12) }
+            Button { music.openSource() } label: { Artwork(music: music, side: side, radius: radius) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Ouvrir l'app de musique")
             VStack(alignment: .leading, spacing: 6) {
@@ -2729,7 +2953,7 @@ struct MusicPanel: View {
                         .lineLimit(1)
                     Text(music.hasTrack ? music.artist : "Lance une musique ou une vidéo")
                         .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Design.ink.opacity(0.6))
                         .lineLimit(1)
                 }
                 if music.duration > 0 { ProgressRow(music: music) }
@@ -2759,7 +2983,7 @@ struct MusicPanel: View {
             .accessibilityLabel("Sortie audio")
             if let volume = routes.volume {
                 GeometryReader { space in
-                    LevelBar(level: volume, tint: .white.opacity(0.8))
+                    LevelBar(level: volume, tint: Design.ink.opacity(0.8))
                         .frame(height: 4)
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
@@ -2771,7 +2995,7 @@ struct MusicPanel: View {
                 .accessibilityLabel("Volume")
             }
         }
-        .foregroundStyle(.white.opacity(0.7))
+        .foregroundStyle(Design.ink.opacity(0.7))
     }
 
     private var controls: some View {
@@ -2810,7 +3034,7 @@ struct ProgressRow: View {
         HStack(spacing: 6) {
             Text(clock(position)).frame(width: 32, alignment: .leading)
             GeometryReader { space in
-                LevelBar(level: position / max(music.duration, 1), tint: music.tint)
+                LevelBar(level: position / max(music.duration, 1), tint: music.artwork == nil ? Design.ink : music.tint)
                     .frame(height: 4)
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
@@ -2826,7 +3050,7 @@ struct ProgressRow: View {
         }
         .font(.system(size: 9, weight: .medium))
         .monospacedDigit()
-        .foregroundStyle(.white.opacity(0.6))
+        .foregroundStyle(Design.ink.opacity(0.6))
     }
 
     private func seconds(_ x: CGFloat, _ width: CGFloat) -> Double {
@@ -2869,7 +3093,7 @@ struct DayPanel: View {
                         Text("\(Int(degrees.rounded()))° · \(prefs.city)").lineLimit(1)
                     }
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Design.ink.opacity(0.7))
                 }
             }
             events
@@ -2883,7 +3107,7 @@ struct DayPanel: View {
             if agenda.events.isEmpty {
                 Text("Rien de prévu d'ici demain soir")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Design.ink.opacity(0.5))
             } else {
                 ForEach(agenda.events) { event in line(event) }
             }
@@ -2893,7 +3117,7 @@ struct DayPanel: View {
         } else {
             Text("Calendrier non autorisé dans Réglages Système > Confidentialité")
                 .font(.system(size: 10))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Design.ink.opacity(0.5))
         }
     }
 
@@ -2908,14 +3132,14 @@ struct DayPanel: View {
                     .help("Rejoindre la visio")
                     .accessibilityLabel("Rejoindre la visio")
             }
-            Text(event.when).foregroundStyle(.white.opacity(0.55)).fixedSize()
+            Text(event.when).foregroundStyle(Design.ink.opacity(0.55)).fixedSize()
         }
         .font(.system(size: 11))
     }
 }
 
 struct PillStyle: ButtonStyle {
-    var tint: Color = .white
+    var tint: Color = Design.ink
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -2945,12 +3169,12 @@ struct FilesPage: View {
                 Text("AirDrop").font(.system(size: 11, weight: .semibold))
                 Text(shelf.items.isEmpty ? "Dépose ici" : "Tout envoyer")
                     .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Design.ink.opacity(0.6))
             }
             .foregroundStyle(Color(red: 0.4, green: 0.7, blue: 1))
             .frame(width: 104)
             .frame(maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.blue.opacity(shelf.overAirDrop ? 0.4 : 0.18)))
+            .background(RoundedRectangle(cornerRadius: Design.inner, style: .continuous).fill(Color.blue.opacity(shelf.overAirDrop ? 0.4 : 0.18)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2967,10 +3191,10 @@ struct FilesPage: View {
             Image(systemName: "tray.and.arrow.down").font(.system(size: 20))
             Text("Glisse des fichiers ici pour les garder sous la main").font(.system(size: 11))
         }
-        .foregroundStyle(.white.opacity(0.5))
+        .foregroundStyle(Design.ink.opacity(0.5))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(Color.white.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+        .background(RoundedRectangle(cornerRadius: Design.inner, style: .continuous)
+            .strokeBorder(Design.ink.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
     }
 
     private var list: some View {
@@ -2983,9 +3207,9 @@ struct FilesPage: View {
             HStack {
                 Text(shelf.items.count == 1 ? "1 fichier" : "\(shelf.items.count) fichiers")
                     .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Design.ink.opacity(0.5))
                 Spacer()
-                if let message = shelf.message { Text(message).font(.system(size: 10)).foregroundStyle(.white.opacity(0.7)) }
+                if let message = shelf.message { Text(message).font(.system(size: 10)).foregroundStyle(Design.ink.opacity(0.7)) }
                 Button("Compresser") { shelf.zip(shelf.items) }.buttonStyle(PillStyle())
                 Button("Partager") { Share.menu(shelf.items.map { $0.url }) }.buttonStyle(PillStyle())
                 Button("Vider") { shelf.clear() }.buttonStyle(PillStyle())
@@ -3041,19 +3265,19 @@ struct TimerPage: View {
     var body: some View {
         HStack(spacing: 26) {
             ZStack {
-                Circle().stroke(Color.white.opacity(0.12), lineWidth: 7)
+                Circle().stroke(Design.ink.opacity(0.12), lineWidth: 7)
                 Circle()
                     .trim(from: 0, to: CGFloat(countdown.progress))
                     .stroke(Color.orange, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Text(countdown.text).font(.system(size: 24, weight: .semibold)).monospacedDigit()
             }
-            .frame(width: 116, height: 116)
+            .frame(width: 112, height: 112)
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 6) {
                     ForEach(TimerPage.choices, id: \.self) { minutes in
                         Button("\(minutes) min") { countdown.choose(minutes) }
-                            .buttonStyle(PillStyle(tint: countdown.total == Double(minutes * 60) ? .orange : .white))
+                            .buttonStyle(PillStyle(tint: countdown.total == Double(minutes * 60) ? .orange : Design.ink))
                     }
                 }
                 HStack(spacing: 8) {
@@ -3149,7 +3373,7 @@ struct MirrorPage: View {
             } else {
                 Text("Caméra non autorisée dans Réglages Système > Confidentialité et sécurité")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Design.ink.opacity(0.6))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3165,14 +3389,14 @@ struct ClipboardPage: View {
             VStack(spacing: 10) {
                 Text("Garde tes 20 dernières copies, effacées quand MyNotch se ferme.")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Design.ink.opacity(0.6))
                 Button("Activer l'historique") { clipboard.enabled = true }.buttonStyle(PillStyle())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if clipboard.items.isEmpty {
             Text("Copie du texte ou une image, tu les retrouveras ici")
                 .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Design.ink.opacity(0.5))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -3186,7 +3410,7 @@ struct ClipboardPage: View {
     private func card(_ item: ClipItem) -> some View {
         Button { clipboard.copy(item) } label: {
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.09))
+                RoundedRectangle(cornerRadius: Design.inner, style: .continuous).fill(Design.ink.opacity(0.09))
                 if let image = item.image {
                     Image(nsImage: image).resizable().scaledToFit().padding(8)
                 } else {
@@ -3197,13 +3421,13 @@ struct ClipboardPage: View {
                         .padding(10)
                 }
                 if clipboard.copied == item.id {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.75))
+                    RoundedRectangle(cornerRadius: Design.inner, style: .continuous).fill(Color.black.opacity(0.75))
                     Label("Copié", systemImage: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(.green)
                 }
             }
             .frame(width: 140)
             .frame(maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Design.inner, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -3220,11 +3444,11 @@ struct NotesPage: View {
     var body: some View {
         HStack(spacing: 16) {
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.09))
+                RoundedRectangle(cornerRadius: Design.inner, style: .continuous).fill(Design.ink.opacity(0.09))
                 if notes.text.isEmpty {
                     Text("Clique ici et note une idée…")
                         .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Design.ink.opacity(0.4))
                         .padding(.leading, 13)
                         .padding(.top, 8)
                         .allowsHitTesting(false)
@@ -3249,7 +3473,7 @@ struct TodoPanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Rappels").font(.system(size: 12, weight: .semibold))
                 if notes.todos.isEmpty {
-                    Text("Rien à faire").font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
+                    Text("Rien à faire").font(.system(size: 11)).foregroundStyle(Design.ink.opacity(0.5))
                 }
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 7) {
@@ -3264,7 +3488,7 @@ struct TodoPanel: View {
         } else {
             Text("Rappels non autorisés dans Réglages Système > Confidentialité et sécurité")
                 .font(.system(size: 10))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Design.ink.opacity(0.5))
         }
     }
 
@@ -3295,12 +3519,12 @@ struct WeatherPage: View {
                         Image(systemName: weather.icon).symbolRenderingMode(.multicolor).font(.system(size: 26))
                         Text("\(Int(degrees.rounded()))°").font(.system(size: 36, weight: .medium))
                     }
-                    Text(weather.label).font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
+                    Text(weather.label).font(.system(size: 11)).foregroundStyle(Design.ink.opacity(0.65))
                 }
                 .frame(width: 130, alignment: .leading)
-                VStack(spacing: 12) {
+                VStack(spacing: 9) {
                     row(weather.hours)
-                    Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
+                    Rectangle().fill(Design.ink.opacity(0.12)).frame(height: 1)
                     row(weather.days)
                 }
             }
@@ -3308,7 +3532,7 @@ struct WeatherPage: View {
         } else {
             Text("Météo indisponible pour le moment")
                 .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Design.ink.opacity(0.5))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -3317,7 +3541,7 @@ struct WeatherPage: View {
         HStack(spacing: 0) {
             ForEach(slots) { slot in
                 VStack(spacing: 4) {
-                    Text(slot.title).foregroundStyle(.white.opacity(0.6))
+                    Text(slot.title).foregroundStyle(Design.ink.opacity(0.6))
                     Image(systemName: Weather.icon(slot.code)).symbolRenderingMode(.multicolor).frame(height: 14)
                     Text(slot.value).fontWeight(.semibold).monospacedDigit()
                 }
@@ -3333,15 +3557,15 @@ struct AppsPage: View {
     let actions: NotchActions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Favoris").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.55))
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Favoris").font(.system(size: 10, weight: .semibold)).foregroundStyle(Design.ink.opacity(0.55))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(launcher.favorites, id: \.self) { item in favorite(item) }
                     add
                 }
             }
-            Text("Apps ouvertes").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.55))
+            Text("Apps ouvertes").font(.system(size: 10, weight: .semibold)).foregroundStyle(Design.ink.opacity(0.55))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(launcher.running) { app in open(app) }
@@ -3392,7 +3616,7 @@ struct AppsPage: View {
 
     private func open(_ app: RunningApp) -> some View {
         Button { launcher.activate(app) } label: {
-            Image(nsImage: app.icon).resizable().frame(width: 36, height: 36).opacity(app.active ? 1 : 0.85).contentShape(Rectangle())
+            Image(nsImage: app.icon).resizable().frame(width: 34, height: 34).opacity(app.active ? 1 : 0.85).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(app.name)
@@ -3439,13 +3663,13 @@ struct MonthPanel: View {
             Text(title).font(.system(size: 12, weight: .semibold))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 1) {
                 ForEach(["L", "Ma", "Me", "J", "V", "S", "D"], id: \.self) { name in
-                    Text(name).font(.system(size: 9)).foregroundStyle(.white.opacity(0.45)).frame(height: 14)
+                    Text(name).font(.system(size: 9)).foregroundStyle(Design.ink.opacity(0.45)).frame(height: 14)
                 }
                 ForEach(cells) { cell in
                     Text(cell.day == 0 ? "" : "\(cell.day)")
                         .font(.system(size: 10, weight: cell.today ? .bold : .regular))
-                        .foregroundStyle(cell.today ? Color.black : Color.white.opacity(0.85))
-                        .frame(width: 18, height: 16)
+                        .foregroundStyle(cell.today ? Color.black : Design.ink.opacity(0.85))
+                        .frame(width: 18, height: 15)
                         .background(Capsule().fill(cell.today ? Color.orange : Color.clear))
                 }
             }
@@ -3489,9 +3713,9 @@ struct ToolsPage: View {
                 Image(systemName: icon).font(.system(size: 17)).frame(height: 22)
                 Text(title).font(.system(size: 10, weight: .medium)).lineLimit(1)
             }
-            .foregroundStyle(on ? Color.orange : Color.white)
+            .foregroundStyle(on ? Color.orange : Design.ink)
             .frame(width: 72, height: 72)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill((on ? Color.orange : Color.white).opacity(on ? 0.22 : 0.09)))
+            .background(RoundedRectangle(cornerRadius: Design.inner, style: .continuous).fill((on ? Color.orange : Design.ink).opacity(on ? 0.22 : 0.09)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -3508,7 +3732,7 @@ struct ToolsPage: View {
     private func gauge(_ title: String, _ level: Double, _ value: String, _ tint: Color) -> some View {
         VStack(spacing: 3) {
             HStack {
-                Text(title).foregroundStyle(.white.opacity(0.65))
+                Text(title).foregroundStyle(Design.ink.opacity(0.65))
                 Spacer()
                 Text(value).monospacedDigit()
             }
@@ -3521,7 +3745,7 @@ struct ToolsPage: View {
         if shortcuts.names.isEmpty {
             Text("Tes raccourcis de l'app Raccourcis apparaîtront ici")
                 .font(.system(size: 10))
-                .foregroundStyle(.white.opacity(0.45))
+                .foregroundStyle(Design.ink.opacity(0.45))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 28)
         } else {
@@ -3529,7 +3753,7 @@ struct ToolsPage: View {
                 HStack(spacing: 6) {
                     ForEach(shortcuts.names, id: \.self) { name in
                         Button(name) { shortcuts.run(name) }
-                            .buttonStyle(PillStyle(tint: shortcuts.running == name ? .orange : .white))
+                            .buttonStyle(PillStyle(tint: shortcuts.running == name ? .orange : Design.ink))
                     }
                 }
             }
@@ -3601,11 +3825,35 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var lookPage: some View {
+        Section {
+            ColorPicker("Couleur de l'encoche", selection: fillColor, supportsOpacity: false)
+            HStack(spacing: 10) {
+                Text("Teintes")
+                Spacer()
+                ForEach(SettingsView.shades, id: \.0) { shade in
+                    Button { setFill(shade.1, shade.2, shade.3) } label: {
+                        Circle()
+                            .fill(Color(.sRGB, red: shade.1, green: shade.2, blue: shade.3, opacity: 1))
+                            .overlay(Circle().strokeBorder(Color.gray.opacity(0.5)))
+                            .frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .help(shade.0)
+                    .accessibilityLabel(shade.0)
+                }
+            }
+            slider("Transparence", transparency, 0...1, 0.05, percent)
+            slider("Effet liquide", liquid, 0...1, 0.05, percent)
+            Toggle("Aussi quand l'encoche est fermée", isOn: $prefs.look.fillWhenClosed)
+        } header: {
+            Text("Couleur et matière")
+        } footer: {
+            Text("L'effet liquide se voit quand le fond est transparent. Fermée, l'encoche noire se confond mieux avec celle du Mac.")
+        }
         Section("Encoche ouverte") {
             slider("Taille", $prefs.look.scale, 0.8...1.5, 0.05, percent)
             slider("Arrondis du bas", $prefs.look.openRadius, 0...60, 1, points)
             slider("Courbe du haut", $prefs.look.flare, 0...30, 1, points)
-            slider("Opacité du fond", $prefs.look.opacity, 0.4...1, 0.05, percent)
             Toggle("Ombre", isOn: $prefs.look.shadow)
         }
         Section("Encoche fermée") {
@@ -3670,7 +3918,7 @@ struct SettingsView: View {
         Section("Musique et son") {
             Toggle("Musique en cours", isOn: $prefs.liveMusic)
             Toggle("Titre à chaque nouveau morceau", isOn: $prefs.announceTrack)
-            Toggle("Chercher la pochette en ligne (Apple Music)", isOn: $prefs.onlineArtwork)
+            Toggle("Chercher la pochette en ligne (Spotify, Apple, Deezer)", isOn: $prefs.onlineArtwork)
             Toggle("Volume", isOn: $prefs.showVolume)
             Toggle("Changement de casque ou d'enceinte", isOn: $prefs.showAudioDevice)
         }
@@ -3745,6 +3993,40 @@ struct SettingsView: View {
     private func percent(_ value: Double) -> String { "\(Int((value * 100).rounded())) %" }
     private func points(_ value: Double) -> String { "\(Int(value)) pt" }
     private func signed(_ value: Double) -> String { value == 0 ? "D'origine" : String(format: "%+.0f pt", value) }
+
+    private static let shades: [(String, Double, Double, Double)] = [
+        ("Noir", 0, 0, 0), ("Graphite", 0.17, 0.17, 0.19), ("Bleu nuit", 0.06, 0.1, 0.24),
+        ("Vert sapin", 0.05, 0.2, 0.16), ("Bordeaux", 0.27, 0.06, 0.11), ("Sable", 0.9, 0.86, 0.79), ("Blanc", 1, 1, 1)
+    ]
+
+    private func setFill(_ red: Double, _ green: Double, _ blue: Double) {
+        var look = prefs.look
+        look.fillRed = red
+        look.fillGreen = green
+        look.fillBlue = blue
+        prefs.look = look
+    }
+
+    private var fillColor: Binding<Color> {
+        Binding(get: { prefs.look.fill }, set: { value in
+            guard let color = NSColor(value).usingColorSpace(.sRGB) else { return }
+            setFill(Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))
+        })
+    }
+
+    private var transparency: Binding<Double> {
+        Binding(get: { 1 - prefs.look.opacity }, set: { prefs.look.opacity = 1 - $0 })
+    }
+
+    // Sans transparence, l'effet serait invisible : on en met un peu
+    private var liquid: Binding<Double> {
+        Binding(get: { prefs.look.liquid }, set: { value in
+            var look = prefs.look
+            look.liquid = value
+            if value > 0, look.opacity > 0.95 { look.opacity = 0.4 }
+            prefs.look = look
+        })
+    }
 
     private var borderColor: Binding<Color> {
         Binding(get: { prefs.look.color }, set: { value in
@@ -4008,7 +4290,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         downloads.onFinish = { url in
             model.show(Notice(icon: "arrow.down.circle.fill", text: "Téléchargé", value: url.lastPathComponent, tint: .green), seconds: 4)
         }
-        DistributedNotificationCenter.default().addObserver(self, selector: #selector(unlocked), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(unlocked), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil,
+                                                            suspensionBehavior: .deliverImmediately)
         tabWatch = model.$tab.sink { [weak self] tab in
             DispatchQueue.main.async { self?.tabChanged(tab) }
         }
@@ -4029,7 +4312,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard !(model.isOpen && model.tab == .mirror) else { return }
             model.show(Notice(icon: camera ? "video.fill" : "mic.fill", text: camera ? "Caméra" : "Micro", value: "Utilisé", tint: camera ? .green : .orange), seconds: 2.5)
         }
-        model.inbox.onChange = { model.objectWillChange.send() }
+        model.inbox.onChange = { [weak self] in
+            model.objectWillChange.send()
+            DispatchQueue.main.async { self?.mouse(.mouseMoved) }
+        }
         model.agenda.onSoon = { title, minutes in
             guard prefs.showEvents else { return }
             model.show(Notice(icon: "calendar", text: "Bientôt", value: "dans \(minutes) min", tint: .red, detail: title), seconds: 8)
@@ -4159,7 +4445,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let direction: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
         swipe.width += event.scrollingDeltaX * direction
         swipe.height += event.scrollingDeltaY * direction
-        if abs(swipe.width) > 70, abs(swipe.width) > abs(swipe.height) * 1.5 {
+        if swipe.height < -30, model.inbox.hovering {
+            swipeDone = true
+            model.inbox.fold()
+        } else if abs(swipe.width) > 70, abs(swipe.width) > abs(swipe.height) * 1.5 {
             guard !model.isOpen || model.tab == .home, model.music.hasTrack else { return }
             swipeDone = true
             if swipe.width < 0 { model.music.next() } else { model.music.previous() }
@@ -4224,7 +4513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.notch = CGSize(width: 170, height: max(24, min(bar, 34)))
         }
         let width = NotchModel.baseWidth * NotchModel.maxScale + 120
-        let height = model.notch.height + NotchModel.openContent * NotchModel.maxScale + 60
+        let height = model.notch.height + NotchModel.openContent * NotchModel.maxScale + 190
         panel.setFrame(NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - height, width: width, height: height), display: true)
         panel.orderFrontRegardless()
     }
@@ -4254,6 +4543,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                       width: size.width + margin * 2, height: size.height + margin + 4)
     }
 
+    // Carte de notification, sous l'encoche, avec l'espace qui les separe
+    private var islandArea: NSRect {
+        guard model.inbox.expanded, !model.inbox.messages.isEmpty else { return .zero }
+        let height = model.inbox.cardHeight + IslandView.gap
+        return NSRect(x: screenFrame.midX - IslandView.width / 2, y: screenFrame.maxY - model.size.height - height,
+                      width: IslandView.width, height: height)
+    }
+
     private func mouse(_ type: NSEvent.EventType) {
         guard let panel = panel, screenFrame != .zero else { return }
         let point = NSEvent.mouseLocation
@@ -4271,18 +4568,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             break
         }
         let inside = area(margin: model.isOpen ? 10 : 0).contains(point)
-        if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
-        model.inbox.hovering = inside
-        if inside {
+        let onCard = islandArea.contains(point)
+        if panel.ignoresMouseEvents == (inside || onCard) { panel.ignoresMouseEvents = !(inside || onCard) }
+        model.inbox.hovering = onCard
+        if onCard && !inside {
+            openWork?.cancel()
+            openWork = nil
+            closeWork?.cancel()
+            closeWork = nil
+            if model.hovering { model.hovering = false }
+        } else if inside {
             waitingForMouse = false
             closeWork?.cancel()
             closeWork = nil
             if !model.isOpen {
                 if !model.hovering { model.hovering = true }
-                if model.live == .message {
-                    openWork?.cancel()
-                    openWork = nil
-                } else if prefs.openOnHover, model.preview == nil, NSEvent.pressedMouseButtons == 0 { scheduleOpen() }
+                if prefs.openOnHover, model.preview == nil, NSEvent.pressedMouseButtons == 0 { scheduleOpen() }
             }
         } else {
             openWork?.cancel()
@@ -4348,7 +4649,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: Barre des menus
     private func makeStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "macbook", accessibilityDescription: "MyNotch")
+        // Meme famille que MyDock : une encoche accrochee a sa barre, avec trois widgets
+        let symbol = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.black.set()
+            NSBezierPath(roundedRect: NSRect(x: 0.5, y: 14, width: 17, height: 1.8), xRadius: 0.9, yRadius: 0.9).fill()
+            let body = NSBezierPath()
+            body.move(to: NSPoint(x: 1.8, y: 14.6))
+            body.line(to: NSPoint(x: 1.8, y: 6.6))
+            body.appendArc(withCenter: NSPoint(x: 5.2, y: 6.6), radius: 3.4, startAngle: 180, endAngle: 270)
+            body.line(to: NSPoint(x: 12.8, y: 3.2))
+            body.appendArc(withCenter: NSPoint(x: 12.8, y: 6.6), radius: 3.4, startAngle: 270, endAngle: 360)
+            body.line(to: NSPoint(x: 16.2, y: 14.6))
+            body.close()
+            for (x, width, height) in [(CGFloat(3.7), CGFloat(2.2), CGFloat(2.2)), (6.9, 4.2, 4.6), (12.1, 2.2, 2.2)] {
+                body.append(NSBezierPath(roundedRect: NSRect(x: x, y: 5.5, width: width, height: height), xRadius: 0.8, yRadius: 0.8))
+            }
+            body.windingRule = .evenOdd
+            body.fill()
+            return true
+        }
+        symbol.isTemplate = true
+        symbol.accessibilityDescription = "MyNotch"
+        item.button?.image = symbol
         let menu = NSMenu()
         menu.addItem(withTitle: "Ouvrir l'encoche", action: #selector(openFromMenu), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Réglages…", action: #selector(showSettings), keyEquivalent: ",").target = self
@@ -4419,6 +4741,7 @@ cat > "$NEW/Contents/Info.plist" <<'PLIST'
   <key>CFBundleLocalizations</key><array><string>fr</string></array>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSAppSleepDisabled</key><true/>
   <key>NSCameraUsageDescription</key><string>Pour le miroir dans l'encoche. Rien n'est enregistré.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Pour afficher tes prochains événements dans l'encoche.</string>
   <key>NSRemindersFullAccessUsageDescription</key><string>Pour afficher et cocher tes rappels dans l'encoche.</string>

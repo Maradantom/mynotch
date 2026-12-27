@@ -43,7 +43,7 @@ osascript -e 'set volume output volume 35' ; sleep 0.5; photo volume; sleep 3
 sleep 3; photo titre; sleep 4; photo musique
 osascript -l JavaScript -e "$(awk '/script = """/{f=1;next} /^    """/{f=0} f' "$GITHUB_WORKSPACE/installer-mynotch.sh" | sed 's/\\\\n/\\n/; s/i < 300/i < 2/')" | cut -c1-300
 ./souris 0 5; sleep 2; photo accueil
-./souris -68 121 clic; sleep 1; ./souris -20 121 clic; sleep 1; ./souris -118 121 clic; sleep 1
+./souris -50 110 clic; sleep 1; ./souris -2 110 clic; sleep 1; ./souris -98 110 clic; sleep 1
 ./souris 0 120 clic; sleep 0.3
 printf 'https://github.com/Maradantom/mynotch' | pbcopy; sleep 1.5; printf 'Penser au moodboard du salon' | pbcopy; sleep 1.5
 cat > clavier.swift <<'S'
@@ -55,7 +55,7 @@ for c in "Idee bois" {
 }
 S
 swiftc clavier.swift -o clavier; ./clavier; sleep 1
-./souris -285 14 clic; sleep 1.5; ./souris 137 143 clic; sleep 3; photo fichiers; ls /tmp/exemples
+./souris -285 14 clic; sleep 1.5; ./souris 143 144 clic; sleep 3; photo fichiers; ls /tmp/exemples
 ./souris -255 14 clic; sleep 1; photo presse
 ./souris -225 14 clic; sleep 1; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 2; photo notes; echo "NOTE LUE 1 CLIC : $(defaults read local.mynotch.app note)"
 ./souris 0 500 clic; sleep 1; ./souris 0 5; sleep 1.5
@@ -76,10 +76,28 @@ Q
 open "$HOME/Applications/MyNotch.app"; sleep 9; ./souris 0 5; sleep 1.5; photo y1-survol-ferme; ./souris 0 5 clic; sleep 1.5; ./souris 0 700; sleep 2; photo y2-reste-ouverte
 ./souris 0 700 clic; sleep 1; photo y3-clic-ailleurs; ./souris 0 10 clic; sleep 1; ./souris 0 700; sleep 1; photo y4-refermee
 ./souris 0 5 clic; sleep 1.5; ./souris 335 14 clic; sleep 2.5; screencapture -x /tmp/cap/z1-reglages.png
-./souris 180 386 clic; sleep 1.5; screencapture -x /tmp/cap/z2-reglages.png
-./souris -92 353 clic; sleep 1.5; screencapture -x /tmp/cap/z3-reglages.png
-./souris 0 353 clic; sleep 1.5; screencapture -x /tmp/cap/z4-reglages.png
-./souris 92 353 clic; sleep 1.5; screencapture -x /tmp/cap/z5-reglages.png
+./souris 180 359 clic; sleep 1.5; screencapture -x /tmp/cap/z2-reglages.png
+./souris -92 326 clic; sleep 1.5; screencapture -x /tmp/cap/z3-reglages.png
+./souris 0 326 clic; sleep 1.5; screencapture -x /tmp/cap/z4-reglages.png
+./souris 92 326 clic; sleep 1.5; screencapture -x /tmp/cap/z5-reglages.png
+# Annonce de Spotify recue sans que MyNotch soit l'app active, puis matieres
+pkill -x lecteur; pkill -x MyNotch; sleep 1; defaults write local.mynotch.app openOnHover -bool true
+cat > annonce.swift <<'S'
+import Foundation
+DistributedNotificationCenter.default().postNotificationName(Notification.Name("com.spotify.client.PlaybackStateChanged"), object: nil,
+  userInfo: ["Name": "Get Lucky (Titre modifie)", "Artist": "Inconnu", "Player State": "Playing", "Duration": 248000, "Playback Position": 60.0, "Track ID": "spotify:track:2Foc5Q5nqNiosCNqttzHof"], deliverImmediately: false)
+RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+S
+swiftc annonce.swift -o annonce
+allure() { python3 - "$@" <<'Q'
+import json,subprocess,sys
+l=dict(scale=1.0,openRadius=26.0,flare=12.0,closedRadius=10.0,border=0.0,shadow=True); l.update(json.loads(sys.argv[1]))
+subprocess.run(['defaults','write','local.mynotch.app','look','-data',json.dumps(l).encode().hex()])
+Q
+pkill -x MyNotch; sleep 1; open "$HOME/Applications/MyNotch.app"; sleep 7; ./annonce; sleep 7; }
+allure '{}'; photo w1-origine; ./souris 0 5; sleep 2; photo w2-ouverte; ./souris 0 600; sleep 1
+allure '{"opacity":0.2,"liquid":1.0}'; ./souris 0 5; sleep 2; photo w3-verre; ./souris 0 600; sleep 1
+allure '{"fillRed":0.9,"fillGreen":0.86,"fillBlue":0.79,"opacity":1.0,"fillWhenClosed":true}'; photo w4-sable-fermee; ./souris 0 5; sleep 2; photo w5-sable; ./souris 0 600
 pgrep -x MyNotch && echo "TOUJOURS OUVERT"
 ps -o %cpu,rss,command -p "$(pgrep -x MyNotch)"
 cat lecteur.log

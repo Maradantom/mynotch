@@ -20,7 +20,7 @@ for i in $(seq 45); do sleep 1; /tmp/sonde lit > /tmp/lit.txt; grep -q AXNotific
 sleep 1.2; screencapture -x /tmp/cap/n1-carte.png
 sleep 9; screencapture -x /tmp/cap/n2-repliee.png
 /tmp/souris 0 5; sleep 1.5; screencapture -x /tmp/cap/n3-rouverte.png
-/tmp/souris 188 137 clic; sleep 2; screencapture -x /tmp/cap/n4-fermee.png
+/tmp/souris 163 220 clic; sleep 2; screencapture -x /tmp/cap/n4-fermee.png
 echo "ARBRE APRES FERMETURE"; /tmp/sonde lit | grep -E "AXSystemDialog|AXNotificationCenter" | cut -c1-200
 pgrep -x MyNotch && echo "NOTIF OUVERT"
 log show --last 3m --predicate 'process == "MyNotch" AND eventMessage CONTAINS "MyNotch notifications"' --style compact | cut -c1-260 | sed 's/^/ARBRE log /' 
