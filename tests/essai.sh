@@ -43,7 +43,7 @@ osascript -e 'set volume output volume 35' ; sleep 0.5; photo volume; sleep 3
 sleep 3; photo titre; sleep 4; photo musique
 osascript -l JavaScript -e "$(awk '/script = """/{f=1;next} /^    """/{f=0} f' "$GITHUB_WORKSPACE/installer-mynotch.sh" | sed 's/\\\\n/\\n/; s/i < 300/i < 2/')" | cut -c1-300
 ./souris 0 5; sleep 2; photo accueil
-./souris -68 131 clic; sleep 1; ./souris -20 131 clic; sleep 1; ./souris -118 131 clic; sleep 1
+./souris -68 121 clic; sleep 1; ./souris -20 121 clic; sleep 1; ./souris -118 121 clic; sleep 1
 ./souris 0 120 clic; sleep 0.3
 printf 'https://github.com/Maradantom/mynotch' | pbcopy; sleep 1.5; printf 'Penser au moodboard du salon' | pbcopy; sleep 1.5
 cat > clavier.swift <<'S'
@@ -55,26 +55,31 @@ for c in "Idee bois" {
 }
 S
 swiftc clavier.swift -o clavier; ./clavier; sleep 1
-./souris -270 14 clic; sleep 1.5; photo fichiers
-./souris -240 14 clic; sleep 1; photo presse
-./souris -210 14 clic; sleep 1; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 1; echo "NOTE LUE 1 CLIC : $(defaults read local.mynotch.app note)"; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 1; photo notes
-echo "NOTE LUE 2 CLICS : $(defaults read local.mynotch.app note)"
-./souris 0 500 clic; sleep 1; photo ferme2; ./souris 0 5; sleep 1.5
-./souris -180 14 clic; sleep 1; photo minuteur
-./souris -150 14 clic; sleep 1; photo temps
-./souris -120 14 clic; sleep 3.5; photo outils
+./souris -285 14 clic; sleep 1.5; ./souris 137 143 clic; sleep 3; photo fichiers; ls /tmp/exemples
+./souris -255 14 clic; sleep 1; photo presse
+./souris -225 14 clic; sleep 1; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 2; photo notes; echo "NOTE LUE 1 CLIC : $(defaults read local.mynotch.app note)"
+./souris 0 500 clic; sleep 1; ./souris 0 5; sleep 1.5
+./souris -195 14 clic; sleep 1; photo apps
+./souris -165 14 clic; sleep 1; photo minuteur
+./souris -135 14 clic; sleep 1; photo temps
+./souris -105 14 clic; sleep 3.5; photo outils
 ./souris 0 600; sleep 2; photo ferme
 echo "VERSION : $(defaults read "$HOME/Applications/MyNotch.app/Contents/Info.plist" CFBundleShortVersionString)"
+# Mode clic, transparence, mois
 pkill -x MyNotch; sleep 1
+defaults write local.mynotch.app openOnHover -bool false; defaults write local.mynotch.app sideWidget month
 python3 - <<'Q'
 import json,subprocess
-l=dict(scale=1.3,openRadius=48.0,flare=22.0,closedWidth=30.0,closedHeight=6.0,closedRadius=16.0,border=3.0,borderOpacity=0.9,borderFromMusic=False,borderWhenClosed=True,red=1.0,green=0.45,blue=0.2,shadow=True)
+l=dict(scale=1.1,openRadius=40.0,flare=16.0,closedWidth=0.0,closedHeight=0.0,closedRadius=12.0,border=1.5,borderOpacity=0.6,borderFromMusic=True,borderWhenClosed=True,red=1.0,green=1.0,blue=1.0,shadow=True)
 subprocess.run(['defaults','write','local.mynotch.app','look','-data',json.dumps(l).encode().hex()])
 Q
-open "$HOME/Applications/MyNotch.app"; sleep 9; photo z1-ferme; ./souris 0 5; sleep 2; photo z2-accueil
-./souris -309 14 clic; sleep 1; photo z3-notes; ./souris -219 14 clic; sleep 3; photo z4-outils
-./souris 405 14 clic; sleep 2; screencapture -x /tmp/cap/z5-reglages.png
-./souris 100 385 clic; sleep 1.5; screencapture -x /tmp/cap/z6-reglages.png
+open "$HOME/Applications/MyNotch.app"; sleep 9; ./souris 0 5; sleep 1.5; photo y1-survol-ferme; ./souris 0 5 clic; sleep 1.5; ./souris 0 700; sleep 2; photo y2-reste-ouverte
+./souris 0 700 clic; sleep 1; photo y3-clic-ailleurs; ./souris 0 10 clic; sleep 1; ./souris 0 700; sleep 1; photo y4-refermee
+./souris 0 5 clic; sleep 1.5; ./souris 356 14 clic; sleep 2.5; screencapture -x /tmp/cap/z1-reglages.png
+./souris 183 362 clic; sleep 1.5; screencapture -x /tmp/cap/z2-reglages.png
+./souris -96 330 clic; sleep 1.5; screencapture -x /tmp/cap/z3-reglages.png
+./souris 0 330 clic; sleep 1.5; screencapture -x /tmp/cap/z4-reglages.png
+./souris 96 330 clic; sleep 1.5; screencapture -x /tmp/cap/z5-reglages.png
 pgrep -x MyNotch && echo "TOUJOURS OUVERT"
 ps -o %cpu,rss,command -p "$(pgrep -x MyNotch)"
 cat lecteur.log
