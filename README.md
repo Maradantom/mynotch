@@ -12,7 +12,7 @@ curl -fsSL https://raw.githubusercontent.com/Maradantom/mynotch/main/installer-m
 
 MyNotch vérifie ensuite ce dépôt toutes les heures et se met à jour tout seul. Cela se désactive dans les Réglages.
 
-Météo et recherche de villes : [Open-Meteo](https://open-meteo.com).
+Météo et recherche de villes : [Open-Meteo](https://open-meteo.com). Pochettes : recherche publique d'Apple, qui reçoit le titre et l'artiste en cours (désactivable dans les Réglages).
 
 ## Désinstaller
 

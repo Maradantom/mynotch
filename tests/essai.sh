@@ -30,7 +30,7 @@ for (n, k) in [("play", c.playCommand), ("pause", c.pauseCommand), ("toggle", c.
   k.addTarget { _ in log("COMMANDE RECUE \(n)"); return .success }
 }
 let image = NSImage(size: NSSize(width: 300, height: 300), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); NSColor.systemPink.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: 60, dy: 60)).fill(); return true }
-info.nowPlayingInfo = [MPMediaItemPropertyTitle: "Été à Lyon", MPMediaItemPropertyArtist: "Morceau d'essai", MPMediaItemPropertyPlaybackDuration: 200.0, MPNowPlayingInfoPropertyElapsedPlaybackTime: 60.0, MPNowPlayingInfoPropertyPlaybackRate: 1.0,
+info.nowPlayingInfo = [MPMediaItemPropertyTitle: "Get Lucky", MPMediaItemPropertyArtist: "Daft Punk", MPMediaItemPropertyPlaybackDuration: 200.0, MPNowPlayingInfoPropertyElapsedPlaybackTime: 60.0, MPNowPlayingInfoPropertyPlaybackRate: 1.0,
   MPMediaItemPropertyArtwork: MPMediaItemArtwork(boundsSize: image.size) { _ in image }]
 info.playbackState = .playing
 app.run()
@@ -44,20 +44,6 @@ sleep 3; photo titre; sleep 4; photo musique
 osascript -l JavaScript -e "$(awk '/script = """/{f=1;next} /^    """/{f=0} f' "$GITHUB_WORKSPACE/installer-mynotch.sh" | sed 's/\\\\n/\\n/; s/i < 300/i < 2/')" | cut -c1-300
 ./souris 0 5; sleep 2; photo accueil
 ./souris -68 131 clic; sleep 1; ./souris -20 131 clic; sleep 1; ./souris -118 131 clic; sleep 1
-cat > sonde.js <<'J'
-ObjC.import('Foundation');
-$.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load;
-const R = $.NSClassFromString('MRNowPlayingRequest');
-const L = [];
-const t = (n, f) => { try { L.push('SONDE {' + n + '} ' + String(f()).slice(0, 700)); } catch (e) { L.push('SONDE {' + n + '} ERREUR ' + e); } };
-t('cles', () => ObjC.deepUnwrap(R.localNowPlayingItem.nowPlayingInfo.allKeys).join(' '));
-t('artwork', () => R.localNowPlayingItem.artwork.isNil());
-t('artworkdata', () => R.localNowPlayingItem.artwork.imageData.length);
-t('meta', () => ObjC.unwrap(R.localNowPlayingItem.metadata.description));
-t('item', () => ObjC.unwrap(R.localNowPlayingItem.description));
-L.join('\n');
-J
-osascript -l JavaScript sonde.js
 ./souris 0 120 clic; sleep 0.3
 ./souris -242 14 clic; sleep 1.5; photo fichiers
 ./souris -206 14 clic; sleep 1; photo minuteur

@@ -3,7 +3,7 @@
 # Installe uniquement dans ~/Applications/MyNotch.app
 # Desinstaller : quitter MyNotch puis mettre ce fichier .app a la corbeille.
 set -euo pipefail
-BUILD=1
+BUILD=2
 
 if [ "$(uname)" != "Darwin" ]; then
   echo "Ce script fonctionne uniquement sur un Mac."; exit 1
@@ -49,6 +49,7 @@ final class Prefs: ObservableObject {
     @Published var haptics = Prefs.flag("haptics", true) { didSet { Prefs.store.set(haptics, forKey: "haptics") } }
     @Published var liveMusic = Prefs.flag("liveMusic", true) { didSet { Prefs.store.set(liveMusic, forKey: "liveMusic") } }
     @Published var announceTrack = Prefs.flag("announceTrack", true) { didSet { Prefs.store.set(announceTrack, forKey: "announceTrack") } }
+    @Published var onlineArtwork = Prefs.flag("onlineArtwork", true) { didSet { Prefs.store.set(onlineArtwork, forKey: "onlineArtwork") } }
     @Published var showVolume = Prefs.flag("showVolume", true) { didSet { Prefs.store.set(showVolume, forKey: "showVolume") } }
     @Published var replaceHUD = Prefs.flag("replaceHUD", false) { didSet { Prefs.store.set(replaceHUD, forKey: "replaceHUD") } }
     @Published var showBattery = Prefs.flag("showBattery", true) { didSet { Prefs.store.set(showBattery, forKey: "showBattery") } }
@@ -387,8 +388,55 @@ final class MusicCenter: ObservableObject {
                 appIcon = nil
             }
         }
-        if changed { onTrackChange?() }
+        if changed {
+            onTrackChange?()
+            findArtwork()
+        }
         if changed || resumed { onChange?() }
+    }
+
+    // macOS ne transmet pas toujours la pochette : on la cherche dans le catalogue public d'Apple
+    private func findArtwork() {
+        let wantedTitle = title
+        let wantedArtist = artist
+        guard UserDefaults.standard.object(forKey: "onlineArtwork") as? Bool ?? true, !wantedArtist.isEmpty else { return }
+        var parts = URLComponents(string: "https://itunes.apple.com/search")
+        parts?.queryItems = [URLQueryItem(name: "term", value: "\(wantedArtist) \(wantedTitle)"),
+                             URLQueryItem(name: "media", value: "music"), URLQueryItem(name: "entity", value: "song"),
+                             URLQueryItem(name: "country", value: "FR"), URLQueryItem(name: "limit", value: "8")]
+        guard let url = parts?.url else { return }
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let songs = json?["results"] as? [[String: Any]] ?? []
+            // Titre et artiste doivent correspondre, pour ne pas afficher une mauvaise pochette
+            let song = songs.first {
+                MusicCenter.matches($0["trackName"] as? String ?? "", wantedTitle)
+                    && MusicCenter.matches($0["artistName"] as? String ?? "", wantedArtist)
+            }
+            guard let small = song?["artworkUrl100"] as? String,
+                  let large = URL(string: small.replacingOccurrences(of: "100x100", with: "300x300")) else { return }
+            URLSession.shared.dataTask(with: large) { bytes, _, _ in
+                guard let bytes = bytes, let image = NSImage(data: bytes) else { return }
+                let color = MusicCenter.averageColor(image)
+                DispatchQueue.main.async {
+                    guard let self = self, self.title == wantedTitle, self.artist == wantedArtist, self.artwork == nil else { return }
+                    self.artwork = image
+                    self.tint = color ?? .white
+                }
+            }.resume()
+        }.resume()
+    }
+
+    private static func matches(_ first: String, _ second: String) -> Bool {
+        func clean(_ text: String) -> String {
+            let plain = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "fr_FR"))
+            // Ignore ce qui suit une parenthese ou un tiret : (feat. X), - Remastered
+            let short = plain.components(separatedBy: " (")[0].components(separatedBy: " - ")[0]
+            return String(short.filter { $0.isLetter || $0.isNumber })
+        }
+        let a = clean(first), b = clean(second)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        return a == b || a.hasPrefix(b) || b.hasPrefix(a)
     }
 
     private func clear() {
@@ -1663,6 +1711,7 @@ struct SettingsView: View {
             Section("Ce qui s'affiche") {
                 Toggle("Musique en cours", isOn: $prefs.liveMusic)
                 Toggle("Titre à chaque nouveau morceau", isOn: $prefs.announceTrack)
+                Toggle("Chercher la pochette en ligne (Apple Music)", isOn: $prefs.onlineArtwork)
                 Toggle("Volume", isOn: $prefs.showVolume)
                 Toggle("Batterie : branchement et niveau faible", isOn: $prefs.showBattery)
                 Toggle("Changement de casque ou d'enceinte", isOn: $prefs.showAudioDevice)
