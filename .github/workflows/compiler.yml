@@ -16,6 +16,13 @@ jobs:
           csrutil status; sw_vers -productVersion
           sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access where service like '%Access%' or service like '%Post%'" | head -20 || true
           swiftc tests/sonde.swift -o /tmp/sonde
+          pgrep -fl -i notificationcenter | sed 's/^/ARBRE proc /' || true
+          launchctl print-disabled gui/$(id -u) | grep -i notif | sed 's/^/ARBRE desactive /' || true
+          for l in com.apple.notificationcenterui.agent com.apple.notificationcenterui com.apple.usernoted com.apple.usernotificationsd; do launchctl enable gui/$(id -u)/$l || true; done
+          ls /System/Library/LaunchAgents | grep -i "notif\|usernot" | sed 's/^/ARBRE agent /'
+          for f in /System/Library/LaunchAgents/com.apple.notificationcenterui.plist /System/Library/LaunchAgents/com.apple.usernoted.plist; do launchctl bootstrap gui/$(id -u) $f 2>&1 | sed 's/^/ARBRE boot /'; done
+          sleep 2; open /System/Library/CoreServices/NotificationCenter.app || true; sleep 4
+          pgrep -fl -i "notificationcenter|usernoted" | sed 's/^/ARBRE apres /' || true
           mkdir -p /tmp/N.app/Contents/MacOS
           cat > /tmp/n.swift <<'S'
           import AppKit
@@ -36,6 +43,6 @@ jobs:
           swiftc /tmp/n.swift -o /tmp/N.app/Contents/MacOS/N
           printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>N</string><key>CFBundleIdentifier</key><string>local.essai.notif</string><key>CFBundleName</key><string>Courrier</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>' > /tmp/N.app/Contents/Info.plist
           codesign -f -s - /tmp/N.app
-          open -n --stdout /tmp/n.log --stderr /tmp/n.log /tmp/N.app; sleep 6; /tmp/sonde lit; cat /tmp/n.log
+          open -n --stdout /tmp/n.log --stderr /tmp/n.log /tmp/N.app; sleep 8; /tmp/sonde lit; screencapture -x /tmp/b.png; cat /tmp/n.log
           osascript -e 'display notification "On se voit à 14 h ?" with title "Marie Dupont" subtitle "Réunion"'; sleep 1.5; /tmp/sonde bouge
-          screencapture -x /tmp/a.png; sips -Z 1000 -s format jpeg /tmp/a.png --out /tmp/a.jpg >/dev/null; base64 -i /tmp/a.jpg | fold -w 4000 | sed 's/^/IMG sonde /'
+          screencapture -x /tmp/a.png; for k in a b; do sips -Z 1200 -s format jpeg /tmp/$k.png --out /tmp/$k.jpg >/dev/null; base64 -i /tmp/$k.jpg | fold -w 4000 | sed "s/^/IMG sonde$k /"; done
