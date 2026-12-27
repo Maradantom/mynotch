@@ -2845,8 +2845,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             draggingFile = false
             // Un clic dans les notes donne le clavier a l'encoche, sans changer d'app
             if model.isOpen, model.tab == .notes, panel.wantsKeyboard, !panel.isKeyWindow, area(margin: 0).contains(point) {
-                panel.makeKey()
-                if let editor = textView(in: panel.contentView) { panel.makeFirstResponder(editor) }
+                // Une fois le clic termine, sinon il annule la prise du clavier
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                    guard let self = self, self.model.isOpen, self.model.tab == .notes else { return }
+                    panel.makeKeyAndOrderFront(nil)
+                    if let editor = self.textView(in: panel.contentView) { panel.makeFirstResponder(editor) }
+                }
             }
         case .leftMouseDragged:
             if !draggingFile, board.changeCount != dragCount, board.types?.contains(.fileURL) == true { draggingFile = true }
