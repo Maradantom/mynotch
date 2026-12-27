@@ -4327,6 +4327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.notes.refresh()
         model.routes.refresh()
         model.launcher.refresh()
+        if !model.inbox.messages.isEmpty { model.inbox.expand(6) }
         model.weather.refresh(prefs)
         model.hovering = false
         model.isOpen = true
