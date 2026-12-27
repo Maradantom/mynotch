@@ -3,6 +3,15 @@
 set -u; mkdir -p /tmp/cap; cp -n tests/souris.swift /tmp/; cd /tmp
 [ -x souris ] || swiftc souris.swift -o souris
 photo() { screencapture -x "/tmp/cap/$1.png"; }
+# Les Mac de GitHub ont « Reduire la transparence » : le verre y serait opaque
+defaults read com.apple.universalaccess reduceTransparency | sed 's/^/ARBRE transparence reduite avant /'
+defaults write com.apple.universalaccess reduceTransparency -bool false || sudo defaults write "$HOME/Library/Preferences/com.apple.universalaccess" reduceTransparency -bool false
+killall cfprefsd universalaccessd UniversalAccessAuthWarn ControlCenter SystemUIServer Dock 2>/dev/null; sleep 4
+cat > transp.swift <<'S'
+import AppKit
+print("ARBRE transparence reduite \(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)")
+S
+swiftc transp.swift -o transp; ./transp
 # Annonce de Spotify recue sans que MyNotch soit l'app active, puis matieres
 pkill -x lecteur; pkill -x MyNotch; sleep 1; defaults write local.mynotch.app openOnHover -bool true
 cat > annonce.swift <<'S'
