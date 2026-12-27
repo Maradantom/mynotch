@@ -1905,6 +1905,8 @@ final class Inbox: ObservableObject {
     private var seen: [String: Date] = [:]
     private var shownUntil = Date.distantPast
     private var lastState = ""
+    private var poll: Timer?
+    private var watched: AXUIElement?
 
     // MARK: Observation
     func sync(_ wanted: Bool, hide: Bool, prompt: Bool) {
@@ -1938,6 +1940,13 @@ final class Inbox: ObservableObject {
         observer = made
         application = target
         process = current
+        // macOS ne previent pas quand la fenetre existait deja : verification legere en plus
+        let ticker = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            DispatchQueue.main.async { self?.scan() }
+        }
+        ticker.tolerance = 0.1
+        RunLoop.main.add(ticker, forMode: .common)
+        poll = ticker
         scan()
     }
 
@@ -1947,6 +1956,9 @@ final class Inbox: ObservableObject {
         observer = nil
         application = nil
         process = 0
+        poll?.invalidate()
+        poll = nil
+        watched = nil
         timer?.invalidate()
         timer = nil
         if !messages.isEmpty { messages = []; expanded = false; onChange?() }
@@ -1988,6 +2000,7 @@ final class Inbox: ObservableObject {
         for window in value(application, "AXWindows") as? [AXUIElement] ?? [] {
             // Les widgets du bureau sont aussi des fenetres de cette app : on n'y touche pas
             guard value(window, "AXSubrole") as? String == "AXSystemDialog" else { continue }
+            watch(window)
             var banners: [AXUIElement] = []
             var panelOpen = false
             explore(window, 0, &banners, &panelOpen)
@@ -2001,6 +2014,17 @@ final class Inbox: ObservableObject {
             }
         }
         receive(found)
+    }
+
+    // La fenetre elle-meme signale plus vite l'arrivee d'une banniere
+    private func watch(_ window: AXUIElement) {
+        if let watched = watched, CFEqual(watched, window) { return }
+        guard let observer = observer else { return }
+        watched = window
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        for name in ["AXCreated", "AXLayoutChanged", "AXUIElementDestroyed"] {
+            AXObserverAddNotification(observer, window, name as CFString, context)
+        }
     }
 
     private func explore(_ element: AXUIElement, _ depth: Int, _ banners: inout [AXUIElement], _ panelOpen: inout Bool) {
