@@ -3,8 +3,8 @@
 # Installe uniquement dans ~/Applications/MyNotch.app
 # Desinstaller : quitter MyNotch puis mettre ce fichier .app a la corbeille.
 set -euo pipefail
-BUILD=6
-VERSION=1.2
+BUILD=7
+VERSION=1.3
 
 if [ "$(uname)" != "Darwin" ]; then
   echo "Ce script fonctionne uniquement sur un Mac."; exit 1
@@ -148,7 +148,8 @@ final class Prefs: ObservableObject {
     @Published var showBluetooth = Prefs.flag("showBluetooth", false) { didSet { Prefs.store.set(showBluetooth, forKey: "showBluetooth") } }
     @Published var showPrivacy = Prefs.flag("showPrivacy", true) { didSet { Prefs.store.set(showPrivacy, forKey: "showPrivacy") } }
     @Published var showEvents = Prefs.flag("showEvents", true) { didSet { Prefs.store.set(showEvents, forKey: "showEvents") } }
-    @Published var showNotifications = Prefs.flag("showNotifications", false) { didSet { Prefs.store.set(showNotifications, forKey: "showNotifications") } }
+    @Published var hideBanner = Prefs.flag("hideBanner", true) { didSet { Prefs.store.set(hideBanner, forKey: "hideBanner") } }
+    @Published var showNotifications = Prefs.flag("showNotifications", true) { didSet { Prefs.store.set(showNotifications, forKey: "showNotifications") } }
     @Published var openDelay: Double = Prefs.store.object(forKey: "openDelay") as? Double ?? 0.18 { didSet { Prefs.store.set(openDelay, forKey: "openDelay") } }
     @Published var sideWidget = SideWidget(rawValue: Prefs.store.string(forKey: "sideWidget") ?? "") ?? .day { didSet { Prefs.store.set(sideWidget.rawValue, forKey: "sideWidget") } }
     @Published var tabOrder: [String] = Prefs.store.stringArray(forKey: "tabOrder") ?? [] { didSet { Prefs.store.set(tabOrder, forKey: "tabOrder") } }
@@ -225,6 +226,8 @@ enum LiveState: Equatable {
     case timer
     case music
     case track
+    case message    // notification affichee
+    case waiting    // alertes repliees, en attente d'une reponse
 }
 
 // MARK: - Donnees centrales
@@ -244,6 +247,7 @@ final class NotchModel: ObservableObject {
     let stats = SystemStats()
     let shortcuts = AppleShortcuts()
     let launcher = Launcher()
+    let inbox = Inbox()
     lazy var routes = AudioRoutes(sound: sound)
 
     @Published var preview: PreviewMode?
@@ -275,7 +279,9 @@ final class NotchModel: ObservableObject {
     init(prefs: Prefs) { self.prefs = prefs }
 
     var live: LiveState {
+        if inbox.expanded, !inbox.messages.isEmpty { return .message }
         if let notice = notice { return .notice(notice) }
+        if !inbox.messages.isEmpty { return .waiting }
         if countdown.isActive { return .timer }
         if prefs.liveMusic && music.hasTrack && music.playing {
             return showingTrack ? .track : .music
@@ -290,7 +296,8 @@ final class NotchModel: ObservableObject {
         case .idle: return 0
         case .notice: return 112
         case .timer: return 60
-        case .music, .track: return notch.height + 8
+        case .music, .track, .waiting: return notch.height + 8
+        case .message: return max(100, (400 - notch.width) / 2)
         }
     }
 
@@ -301,7 +308,8 @@ final class NotchModel: ObservableObject {
         var width = notch.width + CGFloat(prefs.look.closedWidth) + sideWidth * 2
         var height = notch.height + CGFloat(prefs.look.closedHeight)
         if live == .track { height += 28 }
-        if let notice = notice, !notice.detail.isEmpty { height += 28 }
+        if case .notice(let notice) = live, !notice.detail.isEmpty { height += 28 }
+        if live == .message { height += inbox.messages.first?.actions.isEmpty == false ? 94 : 58 }
         if hovering { width += 10; height += 4 }
         return CGSize(width: width, height: height)
     }
@@ -1857,96 +1865,324 @@ final class PrivacyWatch {
     }
 }
 
-// MARK: - Notifications des apps (essai)
-// macOS ne les partage pas : on lit la banniere affichee, avec l'autorisation Accessibilite.
-final class NotificationWatch {
-    private var observer: AXObserver?
-    private var element: AXUIElement?
-    private var process: pid_t = 0
-    private var recent: [String: Date] = [:]
-    private var pending = false
-    var onNotification: ((String, String, NSImage?) -> Void)?
+// MARK: - Notifications des apps dans l'encoche
+// macOS ne les partage pas : MyNotch lit la banniere d'Apple avec l'autorisation Accessibilite,
+// la sort de l'ecran et la remplace par sa propre carte. Rien n'est enregistre.
+struct Message: Identifiable {
+    struct Action: Identifiable {
+        let id: String
+        let label: String
+    }
 
-    func sync(_ wanted: Bool, prompt: Bool) {
+    let id: String
+    let app: String
+    let title: String
+    let body: String
+    let icon: NSImage?
+    let bundle: URL?
+    let element: AXUIElement
+    let actions: [Action]
+    let close: String?
+    let stays: Bool
+    let date = Date()
+}
+
+final class Inbox: ObservableObject {
+    @Published var messages: [Message] = []
+    @Published var expanded = false
+    @Published var trusted = AXIsProcessTrusted()
+    var hovering = false
+    var hidesBanner = true
+    var onChange: (() -> Void)?
+
+    private var observer: AXObserver?
+    private var application: AXUIElement?
+    private var process: pid_t = 0
+    private var pending = false
+    private var timer: Timer?
+    private var moved: AXUIElement?
+    private var origin = CGPoint.zero
+    private var seen: [String: Date] = [:]
+    private var shownUntil = Date.distantPast
+
+    // MARK: Observation
+    func sync(_ wanted: Bool, hide: Bool, prompt: Bool) {
+        hidesBanner = hide
+        let allowed = AXIsProcessTrusted()
+        if allowed != trusted { trusted = allowed }
         let current = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first?.processIdentifier ?? 0
-        if !wanted || current != process { stop() }
-        guard wanted, observer == nil, current != 0 else { return }
-        let options = ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
-        guard AXIsProcessTrustedWithOptions(options) else { return }
+        if !wanted || !allowed || current != process { stop() }
+        guard wanted else { return }
+        guard allowed else {
+            if prompt { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
+            return
+        }
+        guard observer == nil, current != 0 else { return }
         let callback: AXObserverCallback = { _, _, _, pointer in
             guard let pointer = pointer else { return }
-            let watch = Unmanaged<NotificationWatch>.fromOpaque(pointer).takeUnretainedValue()
-            DispatchQueue.main.async { watch.schedule() }
+            Unmanaged<Inbox>.fromOpaque(pointer).takeUnretainedValue().changed()
         }
         var created: AXObserver?
         guard AXObserverCreate(current, callback, &created) == .success, let made = created else { return }
         let target = AXUIElementCreateApplication(current)
+        // Une app bloquee ne doit pas figer l'encoche
+        AXUIElementSetMessagingTimeout(target, 0.5)
         let context = Unmanaged.passUnretained(self).toOpaque()
-        for name in ["AXWindowCreated", "AXCreated", "AXLayoutChanged"] {
+        for name in ["AXWindowCreated", "AXCreated", "AXLayoutChanged", "AXUIElementDestroyed"] {
             AXObserverAddNotification(made, target, name as CFString, context)
         }
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(made), .defaultMode)
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(made), .commonModes)
         observer = made
-        element = target
+        application = target
         process = current
+        scan()
     }
 
-    private func stop() {
-        if let observer = observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
+    func stop() {
+        restore()
+        if let observer = observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
         observer = nil
-        element = nil
+        application = nil
         process = 0
+        timer?.invalidate()
+        timer = nil
+        if !messages.isEmpty { messages = []; expanded = false; onChange?() }
     }
 
-    private func schedule() {
+    private func changed() {
         guard !pending else { return }
         pending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+        // Tres court : la banniere doit partir avant d'etre visible
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
             self?.pending = false
             self?.scan()
         }
     }
 
+    // MARK: Lecture
     private func value(_ element: AXUIElement, _ name: String) -> AnyObject? {
         var result: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success ? result : nil
     }
 
-    private func scan() {
-        guard let element = element, let windows = value(element, "AXWindows") as? [AXUIElement] else { return }
-        recent = recent.filter { Date().timeIntervalSince($0.value) < 12 }
-        for window in windows { search(window, 0) }
+    private func children(_ element: AXUIElement) -> [AXUIElement] { value(element, "AXChildren") as? [AXUIElement] ?? [] }
+
+    private func point(_ element: AXUIElement) -> CGPoint? {
+        guard let raw = value(element, "AXPosition"), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+        var result = CGPoint.zero
+        return AXValueGetValue(raw as! AXValue, .cgPoint, &result) ? result : nil
     }
 
-    private func search(_ element: AXUIElement, _ depth: Int) {
+    private func size(_ element: AXUIElement) -> CGSize {
+        guard let raw = value(element, "AXSize"), CFGetTypeID(raw) == AXValueGetTypeID() else { return .zero }
+        var result = CGSize.zero
+        return AXValueGetValue(raw as! AXValue, .cgSize, &result) ? result : .zero
+    }
+
+    private func scan() {
+        guard let application = application else { return }
+        var found: [Message] = []
+        for window in value(application, "AXWindows") as? [AXUIElement] ?? [] {
+            // Les widgets du bureau sont aussi des fenetres de cette app : on n'y touche pas
+            guard value(window, "AXSubrole") as? String == "AXSystemDialog" else { continue }
+            var banners: [AXUIElement] = []
+            var panelOpen = false
+            explore(window, 0, &banners, &panelOpen)
+            if panelOpen || banners.isEmpty {
+                // Centre de notifications ouvert par Tom : il doit rester a sa place
+                if let moved = moved, CFEqual(moved, window) { restore() }
+                if panelOpen { return }
+            } else {
+                if hidesBanner { hide(window) }
+                found += banners.compactMap { read($0) }
+            }
+        }
+        receive(found)
+    }
+
+    private func explore(_ element: AXUIElement, _ depth: Int, _ banners: inout [AXUIElement], _ panelOpen: inout Bool) {
         guard depth < 9 else { return }
         let kind = value(element, "AXSubrole") as? String ?? ""
         if kind.hasPrefix("AXNotificationCenterBanner") || kind.hasPrefix("AXNotificationCenterAlert") {
-            announce(element)
+            banners.append(element)
             return
         }
-        for child in value(element, "AXChildren") as? [AXUIElement] ?? [] { search(child, depth + 1) }
-    }
-
-    private func texts(_ element: AXUIElement, _ depth: Int) -> [String] {
-        guard depth < 6 else { return [] }
-        if value(element, "AXRole") as? String == "AXStaticText", let text = value(element, "AXValue") as? String, !text.isEmpty { return [text] }
-        return (value(element, "AXChildren") as? [AXUIElement] ?? []).flatMap { texts($0, depth + 1) }
-    }
-
-    private func announce(_ banner: AXUIElement) {
-        let lines = texts(banner, 0)
-        guard let title = lines.first else { return }
-        let detail = lines.dropFirst().joined(separator: " · ")
-        let key = title + detail
-        guard recent[key] == nil else { return }
-        recent[key] = Date()
-        let label = (value(banner, "AXDescription") as? String ?? "").lowercased()
-        let app = NSWorkspace.shared.runningApplications.first {
-            guard let name = $0.localizedName?.lowercased(), !name.isEmpty else { return false }
-            return label.hasPrefix(name)
+        if value(element, "AXIdentifier") as? String == "widgets-overlay-view" {
+            if size(element).width > 1 { panelOpen = true }
+            return
         }
-        onNotification?(title, detail, app?.icon)
+        for child in children(element) { explore(child, depth + 1, &banners, &panelOpen) }
+    }
+
+    private func texts(_ element: AXUIElement, _ depth: Int = 0) -> [(String, String)] {
+        guard depth < 6 else { return [] }
+        if value(element, "AXRole") as? String == "AXStaticText", let text = value(element, "AXValue") as? String, !text.isEmpty {
+            return [(value(element, "AXIdentifier") as? String ?? "", text)]
+        }
+        return children(element).flatMap { texts($0, depth + 1) }
+    }
+
+    private func read(_ banner: AXUIElement) -> Message? {
+        let lines = texts(banner)
+        let label = value(banner, "AXDescription") as? String ?? ""
+        guard let title = lines.first(where: { $0.0 == "title" })?.1 ?? lines.first?.1 ?? (label.isEmpty ? nil : label) else { return nil }
+        let body = lines.filter { ($0.0 == "subtitle" || $0.0 == "body" || $0.0.isEmpty) && $0.1 != title }.map { $0.1 }.joined(separator: "\n")
+        let id = (value(banner, "AXIdentifier") as? String ?? "") + title + body
+        if let known = messages.first(where: { $0.id == id }) { return known }
+        var names: CFArray?
+        AXUIElementCopyActionNames(banner, &names)
+        var close: String?
+        var actions: [Message.Action] = []
+        // Format : « Name:Fermer », puis des lignes techniques
+        for raw in names as? [String] ?? [] where raw.hasPrefix("Name:") {
+            let name = String(raw.dropFirst(5).split(separator: "\n").first ?? "")
+            let small = name.lowercased()
+            if ["close", "clear", "clear all", "fermer", "effacer", "tout effacer"].contains(small) { close = close ?? raw; continue }
+            if small.contains("detail") || small.contains("détail") { continue }
+            actions.append(Message.Action(id: raw, label: name))
+        }
+        let kind = value(banner, "AXSubrole") as? String ?? ""
+        let app = label.components(separatedBy: ", ").first ?? ""
+        let bundle = Inbox.find(app)
+        return Message(id: id, app: app, title: title, body: body, icon: bundle.map { NSWorkspace.shared.icon(forFile: $0.path) },
+                       bundle: bundle, element: banner, actions: Array(actions.prefix(3)), close: close,
+                       stays: kind.hasPrefix("AXNotificationCenterAlert"))
+    }
+
+    private static func find(_ name: String) -> URL? {
+        guard !name.isEmpty else { return nil }
+        if let running = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == name && $0.bundleURL != nil }) { return running.bundleURL }
+        for folder in ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"] {
+            let path = "\(folder)/\(name).app"
+            if FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
+        }
+        return nil
+    }
+
+    // MARK: Banniere d'Apple
+    private func hide(_ window: AXUIElement) {
+        guard let position = point(window) else { return }
+        let edge = (NSScreen.screens.map { $0.frame.maxX }.max() ?? 5000) + 300
+        guard position.x < edge - 1 else { return }
+        origin = position
+        moved = window
+        var target = CGPoint(x: edge, y: position.y)
+        if let raw = AXValueCreate(.cgPoint, &target) { AXUIElementSetAttributeValue(window, "AXPosition" as CFString, raw) }
+    }
+
+    func restore() {
+        guard let window = moved else { return }
+        moved = nil
+        var target = origin
+        if let raw = AXValueCreate(.cgPoint, &target) { AXUIElementSetAttributeValue(window, "AXPosition" as CFString, raw) }
+    }
+
+    // MARK: Cartes
+    private func receive(_ found: [Message]) {
+        let fresh = found.filter { item in !messages.contains { $0.id == item.id } && Date().timeIntervalSince(seen[item.id] ?? .distantPast) > 8 }
+        guard !fresh.isEmpty else { return }
+        for item in fresh { seen[item.id] = Date() }
+        messages.insert(contentsOf: fresh, at: 0)
+        if messages.count > 20 { messages.removeLast(messages.count - 20) }
+        seen = seen.filter { Date().timeIntervalSince($0.value) < 60 }
+        expand(6)
+    }
+
+    func expand(_ seconds: Double) {
+        expanded = true
+        shownUntil = Date().addingTimeInterval(seconds)
+        onChange?()
+        guard timer == nil else { return }
+        let ticker = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            DispatchQueue.main.async { self?.tick() }
+        }
+        RunLoop.main.add(ticker, forMode: .common)
+        timer = ticker
+    }
+
+    private func tick() {
+        if hovering && expanded { shownUntil = max(shownUntil, Date().addingTimeInterval(1.5)) }
+        guard Date() > shownUntil else { return }
+        // Une banniere disparue chez Apple est finie ; une alerte attend une reponse
+        let left = messages.filter { $0.stays && value($0.element, "AXRole") != nil }
+        let changed = left.count != messages.count || expanded
+        if left.count != messages.count { messages = left }
+        if expanded { expanded = false }
+        if left.isEmpty {
+            timer?.invalidate()
+            timer = nil
+        }
+        if changed { onChange?() }
+    }
+
+    private func drop(_ message: Message) {
+        messages.removeAll { $0.id == message.id }
+        if messages.isEmpty { expanded = false }
+        onChange?()
+    }
+
+    func open(_ message: Message) {
+        if AXUIElementPerformAction(message.element, "AXPress" as CFString) != .success, let bundle = message.bundle {
+            NSWorkspace.shared.openApplication(at: bundle, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+        }
+        drop(message)
+    }
+
+    func perform(_ action: Message.Action, _ message: Message) {
+        AXUIElementPerformAction(message.element, action.id as CFString)
+        drop(message)
+    }
+
+    func close(_ message: Message) {
+        if let name = message.close { AXUIElementPerformAction(message.element, name as CFString) }
+        drop(message)
+    }
+}
+
+struct MessageCard: View {
+    @ObservedObject var inbox: Inbox
+    let message: Message
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                if let icon = message.icon {
+                    Image(nsImage: icon).resizable().frame(width: 36, height: 36)
+                } else {
+                    Image(systemName: "bell.badge.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.orange)
+                        .frame(width: 36, height: 36)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.12)))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(message.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(message.body).font(.system(size: 11)).foregroundStyle(.white.opacity(0.75)).lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button { inbox.close(message) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color.white.opacity(0.14)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Fermer la notification")
+            }
+            if !message.actions.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(message.actions) { action in
+                        Button(action.label) { inbox.perform(action, message) }.buttonStyle(PillStyle())
+                    }
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .contentShape(Rectangle())
+        .onTapGesture { inbox.open(message) }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -2047,7 +2283,7 @@ struct RootView: View {
     }
 
     private var radius: CGFloat {
-        let wanted = CGFloat(model.isOpen ? prefs.look.openRadius : prefs.look.closedRadius + (model.live == .track ? 6 : 0))
+        let wanted = CGFloat(model.isOpen ? prefs.look.openRadius : prefs.look.closedRadius + (model.live == .track ? 6 : 0) + (model.live == .message ? 12 : 0))
         return min(wanted, model.size.height / 2)
     }
 
@@ -2082,7 +2318,14 @@ struct RootView: View {
         .clipShape(shape)
         .contentShape(Rectangle())
         .shadow(color: .black.opacity(model.isOpen && prefs.look.shadow ? 0.45 : 0), radius: 14, y: 6)
-        .onTapGesture { if !model.isOpen { actions.open(nil) } }
+        .onTapGesture {
+            guard !model.isOpen else { return }
+            switch model.live {
+            case .message: if let message = model.inbox.messages.first { model.inbox.open(message) }
+            case .waiting: model.inbox.expand(8)
+            default: actions.open(nil)
+            }
+        }
         .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
             drop(providers)
             return true
@@ -2100,12 +2343,29 @@ struct RootView: View {
     @ViewBuilder private var content: some View {
         if model.isOpen {
             OpenView(model: model, power: model.power, prefs: model.prefs, actions: actions)
+                .overlay(alignment: .bottom) { OpenMessage(inbox: model.inbox) }
                 // Taille finale des le depart : rien ne se deforme pendant l'animation
                 .frame(width: model.openSize.width, height: model.openSize.height)
                 .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
         } else {
-            ClosedView(model: model, music: model.music, countdown: model.countdown)
+            ClosedView(model: model, music: model.music, countdown: model.countdown, inbox: model.inbox)
                 .transition(.opacity)
+        }
+    }
+}
+
+// Notification recue pendant que l'encoche est ouverte
+struct OpenMessage: View {
+    @ObservedObject var inbox: Inbox
+
+    var body: some View {
+        if inbox.expanded, let message = inbox.messages.first {
+            MessageCard(inbox: inbox, message: message)
+                .padding(12)
+                .frame(width: 420)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: 0.16)))
+                .shadow(color: .black.opacity(0.5), radius: 10)
+                .padding(.bottom, 14)
         }
     }
 }
@@ -2126,6 +2386,7 @@ struct ClosedView: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var music: MusicCenter
     @ObservedObject var countdown: Countdown
+    @ObservedObject var inbox: Inbox
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2133,6 +2394,12 @@ struct ClosedView: View {
                 left.frame(width: model.sideWidth, height: model.notch.height)
                 Color.clear.frame(width: model.notch.width, height: model.notch.height)
                 right.frame(width: model.sideWidth, height: model.notch.height)
+            }
+            if model.live == .message, let message = inbox.messages.first {
+                MessageCard(inbox: inbox, message: message)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .id(message.id)
             }
             if case .notice(let notice) = model.live, !notice.detail.isEmpty {
                 Text(notice.detail)
@@ -2171,6 +2438,15 @@ struct ClosedView: View {
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.white)
             .padding(.leading, 12)
+        case .message:
+            Text(inbox.messages.first?.app ?? "")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.6))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 18)
+        case .waiting:
+            Image(systemName: "bell.badge.fill").font(.system(size: 12)).foregroundStyle(.orange)
         case .timer:
             Image(systemName: countdown.running ? "timer" : "pause.fill")
                 .font(.system(size: 12, weight: .semibold))
@@ -2196,6 +2472,14 @@ struct ClosedView: View {
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(notice.tint)
             .padding(.trailing, 14)
+        case .message:
+            Text(inbox.messages.count > 1 ? "+ \(inbox.messages.count - 1)" : "")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.6))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, 18)
+        case .waiting:
+            Text("\(inbox.messages.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
         case .timer:
             Text(countdown.text)
                 .font(.system(size: 12, weight: .semibold))
@@ -3256,6 +3540,7 @@ struct SettingsView: View {
     let weather: Weather
     @ObservedObject var state: SettingsState
     @ObservedObject var clipboard: Clipboard
+    @ObservedObject var inbox: Inbox
 
     var body: some View {
         VStack(spacing: 0) {
@@ -3338,6 +3623,23 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var alertsPage: some View {
+        Section {
+            Toggle("Mails, messages et notifications des apps", isOn: $prefs.showNotifications)
+            if prefs.showNotifications {
+                Toggle("Cacher la bannière d'Apple en haut à droite", isOn: $prefs.hideBanner)
+                if !inbox.trusted {
+                    HStack {
+                        Label("Il manque l'autorisation Accessibilité", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Spacer()
+                        Button("Autoriser…") { inbox.sync(true, hide: prefs.hideBanner, prompt: true) }
+                    }
+                }
+            }
+        } header: {
+            Text("Notifications dans l'encoche")
+        } footer: {
+            Text("Seules les apps réglées sur Bannières ou Alertes dans Réglages Système > Notifications apparaissent. Le mode Ne pas déranger est respecté.")
+        }
         Section("Musique et son") {
             Toggle("Musique en cours", isOn: $prefs.liveMusic)
             Toggle("Titre à chaque nouveau morceau", isOn: $prefs.announceTrack)
@@ -3355,11 +3657,10 @@ struct SettingsView: View {
             Toggle("Appareils Bluetooth connectés ou déconnectés", isOn: $prefs.showBluetooth)
             Toggle("Fin de téléchargement", isOn: $prefs.showDownloads)
             Toggle("Remplacer les affichages volume et luminosité d'Apple", isOn: $prefs.replaceHUD)
-            Toggle("Notifications des apps (essai)", isOn: $prefs.showNotifications)
         } header: {
             Text("Avec une autorisation de macOS")
         } footer: {
-            Text("Les deux dernières demandent l'accès Accessibilité. Pour les notifications, MyNotch lit la bannière affichée par macOS, qui reste visible.")
+            Text("La dernière demande l'accès Accessibilité.")
         }
     }
 
@@ -3558,8 +3859,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let settingsState = SettingsState()
     private let bluetooth = BluetoothWatch()
     private let privacy = PrivacyWatch()
-    private let notifications = NotificationWatch()
-    private var notificationsPrompted = false
     private var ticks = 0
     private var previewWatch: AnyCancellable?
     private var swipe = CGSize.zero
@@ -3593,6 +3892,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         keys.stop()
+        model.inbox.stop()
         model.music.stop()
     }
 
@@ -3611,8 +3911,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if prefs.showBluetooth { bluetooth.start() } else { bluetooth.stop() }
         }
         if prefs.showPrivacy { privacy.check() }
-        notifications.sync(prefs.showNotifications, prompt: prefs.showNotifications && !notificationsPrompted)
-        notificationsPrompted = prefs.showNotifications
+        // L'autorisation n'est demandee toute seule qu'une fois ; ensuite, depuis les Reglages
+        let asked = Prefs.store.bool(forKey: "askedAccess")
+        model.inbox.sync(prefs.showNotifications, hide: prefs.hideBanner, prompt: !asked)
+        if prefs.showNotifications && !asked { Prefs.store.set(true, forKey: "askedAccess") }
         ticks += 1
         if ticks % 10 == 1 {
             // Les evenements sont relus toutes les cinq minutes
@@ -3700,9 +4002,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard !(model.isOpen && model.tab == .mirror) else { return }
             model.show(Notice(icon: camera ? "video.fill" : "mic.fill", text: camera ? "Caméra" : "Micro", value: "Utilisé", tint: camera ? .green : .orange), seconds: 2.5)
         }
-        notifications.onNotification = { title, detail, image in
-            model.show(Notice(icon: "bell.badge.fill", text: title, tint: .white, detail: detail, image: image), seconds: 5)
-        }
+        model.inbox.onChange = { model.objectWillChange.send() }
         model.agenda.onSoon = { title, minutes in
             guard prefs.showEvents else { return }
             model.show(Notice(icon: "calendar", text: "Bientôt", value: "dans \(minutes) min", tint: .red, detail: title), seconds: 8)
@@ -3945,13 +4245,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let inside = area(margin: model.isOpen ? 10 : 0).contains(point)
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
+        model.inbox.hovering = inside
         if inside {
             waitingForMouse = false
             closeWork?.cancel()
             closeWork = nil
             if !model.isOpen {
                 if !model.hovering { model.hovering = true }
-                if prefs.openOnHover, model.preview == nil, NSEvent.pressedMouseButtons == 0 { scheduleOpen() }
+                if model.live == .message {
+                    openWork?.cancel()
+                    openWork = nil
+                } else if prefs.openOnHover, model.preview == nil, NSEvent.pressedMouseButtons == 0 { scheduleOpen() }
             }
         } else {
             openWork?.cancel()
@@ -4036,7 +4340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func showSettings() {
         if settingsWindow == nil {
-            let controller = NSHostingController(rootView: SettingsView(prefs: prefs, weather: model.weather, state: settingsState, clipboard: model.clipboard))
+            let controller = NSHostingController(rootView: SettingsView(prefs: prefs, weather: model.weather, state: settingsState, clipboard: model.clipboard, inbox: model.inbox))
             let window = NSWindow(contentViewController: controller)
             window.title = "Réglages de MyNotch"
             window.styleMask = [.titled, .closable]

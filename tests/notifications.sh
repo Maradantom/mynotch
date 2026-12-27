@@ -1,0 +1,25 @@
+#!/bin/bash
+# Mac de test uniquement : autorise MyNotch, reveille le centre de notifications et verifie que sa banniere passe dans l'encoche.
+set -u; mkdir -p /tmp/cap
+sudo python3 - <<'P'
+import sqlite3
+c=sqlite3.connect('/Library/Application Support/com.apple.TCC/TCC.db')
+cols=[r[1] for r in c.execute('pragma table_info(access)')]
+row=dict(zip(cols,c.execute("select * from access where service='kTCCServiceAccessibility' and client='com.apple.Terminal'").fetchone()))
+row['client']='local.mynotch.app';row['client_type']=0;row['csreq']=None
+c.execute(f"insert or replace into access ({','.join(cols)}) values ({','.join('?'*len(cols))})",[row[k] for k in cols]);c.commit()
+P
+sudo pkill tccd; sleep 2
+swiftc tests/souris.swift -o /tmp/souris; swiftc tests/sonde.swift -o /tmp/sonde
+pkill -x MyNotch; sleep 1; open "$HOME/Applications/MyNotch.app"; sleep 6
+launchctl enable gui/$(id -u)/com.apple.notificationcenterui.agent
+open /System/Library/CoreServices/NotificationCenter.app
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; /tmp/sonde lit | grep -q "AXNotificationCenter" && break; done
+sleep 3.5; screencapture -x /tmp/cap/n1-carte.png; /tmp/sonde lit | grep -E "AXSystemDialog|AXNotificationCenter" | cut -c1-200
+sleep 9; screencapture -x /tmp/cap/n2-repliee.png
+/tmp/souris 0 5 clic; sleep 1.5; screencapture -x /tmp/cap/n3-rouverte.png
+/tmp/souris 178 44 clic; sleep 2; screencapture -x /tmp/cap/n4-fermee.png
+echo "ARBRE APRES FERMETURE"; /tmp/sonde lit | grep -E "AXSystemDialog|AXNotificationCenter" | cut -c1-200
+pgrep -x MyNotch && echo "NOTIF OUVERT"
+pkill -x NotificationCenter; launchctl disable gui/$(id -u)/com.apple.notificationcenterui.agent; pkill -x NotificationCenter
+pkill -x MyNotch; sleep 1; open "$HOME/Applications/MyNotch.app"; sleep 2; true
