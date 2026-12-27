@@ -43,6 +43,21 @@ osascript -e 'set volume output volume 35' ; sleep 0.5; photo volume; sleep 3
 sleep 3; photo titre; sleep 4; photo musique
 osascript -l JavaScript -e "$(awk '/script = """/{f=1;next} /^    """/{f=0} f' "$GITHUB_WORKSPACE/installer-mynotch.sh" | sed 's/\\\\n/\\n/; s/i < 300/i < 2/')" | cut -c1-300
 ./souris 0 5; sleep 2; photo accueil
+./souris -68 131 clic; sleep 1; ./souris -20 131 clic; sleep 1; ./souris -118 131 clic; sleep 1
+cat > sonde.js <<'J'
+ObjC.import('Foundation');
+$.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load;
+const R = $.NSClassFromString('MRNowPlayingRequest');
+const L = [];
+const t = (n, f) => { try { L.push('SONDE {' + n + '} ' + String(f()).slice(0, 700)); } catch (e) { L.push('SONDE {' + n + '} ERREUR ' + e); } };
+t('cles', () => ObjC.deepUnwrap(R.localNowPlayingItem.nowPlayingInfo.allKeys).join(' '));
+t('artwork', () => R.localNowPlayingItem.artwork.isNil());
+t('artworkdata', () => R.localNowPlayingItem.artwork.imageData.length);
+t('meta', () => ObjC.unwrap(R.localNowPlayingItem.metadata.description));
+t('item', () => ObjC.unwrap(R.localNowPlayingItem.description));
+L.join('\n');
+J
+osascript -l JavaScript sonde.js
 ./souris 0 120 clic; sleep 0.3
 ./souris -242 14 clic; sleep 1.5; photo fichiers
 ./souris -206 14 clic; sleep 1; photo minuteur
