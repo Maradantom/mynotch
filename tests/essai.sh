@@ -57,8 +57,9 @@ S
 swiftc clavier.swift -o clavier
 ./souris -270 14 clic; sleep 1.5; photo fichiers
 ./souris -240 14 clic; sleep 1; photo presse
-./souris -210 14 clic; sleep 1; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 1; photo notes
-echo "NOTE LUE : $(defaults read local.mynotch.app note)"
+./souris -210 14 clic; sleep 1; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 1; echo "NOTE LUE 1 CLIC : $(defaults read local.mynotch.app note)"; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 1; photo notes
+echo "NOTE LUE 2 CLICS : $(defaults read local.mynotch.app note)"
+./souris 0 500 clic; sleep 1; photo ferme2; ./souris 0 5; sleep 1.5
 ./souris -180 14 clic; sleep 1; photo minuteur
 ./souris -150 14 clic; sleep 1; photo temps
 ./souris -120 14 clic; sleep 3.5; photo outils

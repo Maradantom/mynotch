@@ -2026,8 +2026,8 @@ struct TimerPage: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Button("-1") { countdown.adjust(-1) }.buttonStyle(PillStyle()).accessibilityLabel("Une minute de moins")
-                    Button("+1") { countdown.adjust(1) }.buttonStyle(PillStyle()).accessibilityLabel("Une minute de plus")
+                    Button("-1 min") { countdown.adjust(-1) }.buttonStyle(PillStyle()).accessibilityLabel("Une minute de moins")
+                    Button("+1 min") { countdown.adjust(1) }.buttonStyle(PillStyle()).accessibilityLabel("Une minute de plus")
                     Button(countdown.running ? "Pause" : "Démarrer") { countdown.toggle() }
                         .buttonStyle(PillStyle(tint: .orange))
                     if countdown.isActive {
@@ -2201,6 +2201,7 @@ struct NotesPage: View {
                 TextEditor(text: $notes.text)
                     .font(.system(size: 12))
                     .scrollContentBackground(.hidden)
+                    .scrollIndicators(.never)
                     .padding(8)
             }
             reminders.frame(width: 230)
@@ -2760,7 +2761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.acceptsMouseMovedEvents = true
         window.ignoresMouseEvents = true
-        window.becomesKeyOnlyIfNeeded = true
+        window.becomesKeyOnlyIfNeeded = false
         let actions = NotchActions(open: { [weak self] tab in self?.open(tab) },
                                    settings: { [weak self] in self?.showSettings() },
                                    pick: { [weak self] in self?.pickColor() },
@@ -2833,6 +2834,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .leftMouseDown:
             dragCount = board.changeCount
             draggingFile = false
+            // Un clic dans les notes donne le clavier a l'encoche, sans changer d'app
+            if model.isOpen, model.tab == .notes, panel.wantsKeyboard, area(margin: 0).contains(point) { panel.makeKey() }
         case .leftMouseDragged:
             if !draggingFile, board.changeCount != dragCount, board.types?.contains(.fileURL) == true { draggingFile = true }
             if draggingFile, !model.isOpen, area(margin: 60).contains(point) { open(.files) }
