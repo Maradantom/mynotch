@@ -2274,6 +2274,8 @@ enum Design {
     // Mis a jour par RootView avant de dessiner le contenu
     static var ink = Color.white
     static var inner: CGFloat = 12
+    // Un nuage blanc disparaitrait sur un fond clair
+    static var symbols: SymbolRenderingMode { ink == Color.black ? .monochrome : .multicolor }
 }
 
 // Verre d'Apple (macOS 26 et plus), flou classique avant
@@ -2374,11 +2376,18 @@ struct IslandView: View {
         .animation(.spring(response: 0.5, dampingFraction: 0.7), value: inbox.messages.first?.id)
     }
 
+    // Une notification passe devant n'importe quoi : son fond garde un minimum d'opacite
+    private var look: Look {
+        var value = prefs.look
+        value.opacity = max(value.opacity, 0.5)
+        return value
+    }
+
     private func card(_ message: Message) -> some View {
-        MessageCard(inbox: inbox, message: message, ink: prefs.look.isLight ? .black : .white)
+        MessageCard(inbox: inbox, message: message, ink: look.isLight ? .black : .white)
             .padding(IslandView.margin)
             .frame(width: IslandView.width)
-            .background(NotchFill(shape: shape, edge: shape, look: prefs.look, custom: true, radius: IslandView.radius, shadow: 0.35))
+            .background(NotchFill(shape: shape, edge: shape, look: look, custom: true, radius: IslandView.radius, shadow: 0.35))
             .background(alignment: .bottom) {
                 // Les autres notifications depassent un peu dessous
                 if inbox.messages.count > 1 {
@@ -3100,7 +3109,7 @@ struct DayPanel: View {
                     .lineLimit(1)
                 if let degrees = weather.degrees {
                     HStack(spacing: 5) {
-                        Image(systemName: weather.icon).symbolRenderingMode(.multicolor)
+                        Image(systemName: weather.icon).symbolRenderingMode(Design.symbols)
                         Text("\(Int(degrees.rounded()))° · \(prefs.city)").lineLimit(1)
                     }
                     .font(.system(size: 11))
@@ -3527,7 +3536,7 @@ struct WeatherPage: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(prefs.city).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     HStack(spacing: 8) {
-                        Image(systemName: weather.icon).symbolRenderingMode(.multicolor).font(.system(size: 26))
+                        Image(systemName: weather.icon).symbolRenderingMode(Design.symbols).font(.system(size: 26))
                         Text("\(Int(degrees.rounded()))°").font(.system(size: 36, weight: .medium))
                     }
                     Text(weather.label).font(.system(size: 11)).foregroundStyle(Design.ink.opacity(0.65))
@@ -3553,7 +3562,7 @@ struct WeatherPage: View {
             ForEach(slots) { slot in
                 VStack(spacing: 4) {
                     Text(slot.title).foregroundStyle(Design.ink.opacity(0.6))
-                    Image(systemName: Weather.icon(slot.code)).symbolRenderingMode(.multicolor).frame(height: 14)
+                    Image(systemName: Weather.icon(slot.code)).symbolRenderingMode(Design.symbols).frame(height: 14)
                     Text(slot.value).fontWeight(.semibold).monospacedDigit()
                 }
                 .font(.system(size: 10))
