@@ -3,8 +3,8 @@
 # Installe uniquement dans ~/Applications/MyNotch.app
 # Desinstaller : quitter MyNotch puis mettre ce fichier .app a la corbeille.
 set -euo pipefail
-BUILD=9
-VERSION=1.5
+BUILD=10
+VERSION=1.6
 
 if [ "$(uname)" != "Darwin" ]; then
   echo "Ce script fonctionne uniquement sur un Mac."; exit 1
@@ -123,14 +123,45 @@ extension Look {
 
 // Colonne de droite de l'accueil
 enum SideWidget: String, CaseIterable, Identifiable {
-    case day, month, reminders, none
+    case music, alerts, day, month, reminders, none
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .music: return "Musique"
+        case .alerts: return "Dernières notifications"
         case .day: return "Journée et événements"
         case .month: return "Calendrier du mois"
         case .reminders: return "Rappels"
         case .none: return "Rien"
+        }
+    }
+}
+
+// Raccourci clavier qui ouvre l'encoche
+enum Shortcut: String, CaseIterable, Identifiable {
+    case controlOptionN, controlOptionSpace, controlOptionM, optionSpace, commandShiftN
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .controlOptionN: return "⌃⌥N"
+        case .controlOptionSpace: return "⌃⌥Espace"
+        case .controlOptionM: return "⌃⌥M"
+        case .optionSpace: return "⌥Espace"
+        case .commandShiftN: return "⌃⌘N"
+        }
+    }
+    var code: Int {
+        switch self {
+        case .controlOptionN, .commandShiftN: return kVK_ANSI_N
+        case .controlOptionM: return kVK_ANSI_M
+        default: return kVK_Space
+        }
+    }
+    var keys: Int {
+        switch self {
+        case .optionSpace: return optionKey
+        case .commandShiftN: return controlKey | cmdKey
+        default: return controlKey | optionKey
         }
     }
 }
@@ -166,6 +197,28 @@ final class Prefs: ObservableObject {
     @Published var hideBanner = Prefs.flag("hideBanner", true) { didSet { Prefs.store.set(hideBanner, forKey: "hideBanner") } }
     @Published var showNotifications = Prefs.flag("showNotifications", true) { didSet { Prefs.store.set(showNotifications, forKey: "showNotifications") } }
     @Published var openDelay: Double = Prefs.store.object(forKey: "openDelay") as? Double ?? 0.18 { didSet { Prefs.store.set(openDelay, forKey: "openDelay") } }
+    @Published var appleCenter = Prefs.flag("appleCenter", true) { didSet { Prefs.store.set(appleCenter, forKey: "appleCenter") } }
+    @Published var alertContent = Prefs.flag("alertContent", true) { didSet { Prefs.store.set(alertContent, forKey: "alertContent") } }
+    @Published var alertBell = Prefs.flag("alertBell", true) { didSet { Prefs.store.set(alertBell, forKey: "alertBell") } }
+    @Published var alertSeconds: Double = Prefs.store.object(forKey: "alertSeconds") as? Double ?? 7 { didSet { Prefs.store.set(alertSeconds, forKey: "alertSeconds") } }
+    @Published var alertWidth: Double = Prefs.store.object(forKey: "alertWidth") as? Double ?? 372 { didSet { Prefs.store.set(alertWidth, forKey: "alertWidth") } }
+    @Published var alertLines: Double = Prefs.store.object(forKey: "alertLines") as? Double ?? 2 { didSet { Prefs.store.set(alertLines, forKey: "alertLines") } }
+    @Published var liveEvent = Prefs.flag("liveEvent", true) { didSet { Prefs.store.set(liveEvent, forKey: "liveEvent") } }
+    @Published var eventMinutes: Double = Prefs.store.object(forKey: "eventMinutes") as? Double ?? 15 { didSet { Prefs.store.set(eventMinutes, forKey: "eventMinutes") } }
+    @Published var keepScreenshots = Prefs.flag("keepScreenshots", false) { didSet { Prefs.store.set(keepScreenshots, forKey: "keepScreenshots") } }
+    @Published var hideFullscreen = Prefs.flag("hideFullscreen", false) { didSet { Prefs.store.set(hideFullscreen, forKey: "hideFullscreen") } }
+    @Published var alertModes: [String: String] = Prefs.store.dictionary(forKey: "alertModes") as? [String: String] ?? [:] { didSet { Prefs.store.set(alertModes, forKey: "alertModes") } }
+    @Published var alertApps: [String] = Prefs.store.stringArray(forKey: "alertApps") ?? [] { didSet { Prefs.store.set(alertApps, forKey: "alertApps") } }
+    // Vide : l'ecran a encoche ; « main » : l'ecran principal ; sinon le nom de l'ecran
+    @Published var screenName: String = Prefs.store.string(forKey: "screenName") ?? "" { didSet { Prefs.store.set(screenName, forKey: "screenName") } }
+    @Published var shortcut = Shortcut(rawValue: Prefs.store.string(forKey: "shortcut") ?? "") ?? .controlOptionN { didSet { Prefs.store.set(shortcut.rawValue, forKey: "shortcut") } }
+    @Published var mainWidget = SideWidget(rawValue: Prefs.store.string(forKey: "mainWidget") ?? "") ?? .music { didSet { Prefs.store.set(mainWidget.rawValue, forKey: "mainWidget") } }
+    @Published var themes: [String: Look] = (try? JSONDecoder().decode([String: Look].self, from: Prefs.store.data(forKey: "themes") ?? Data())) ?? [:] {
+        didSet { if let data = try? JSONEncoder().encode(themes) { Prefs.store.set(data, forKey: "themes") } }
+    }
+    func alertMode(_ app: String) -> AlertMode { AlertMode(rawValue: alertModes[app] ?? "") ?? .notch }
+    // Le centre d'Apple ne peut etre remplace que si MyNotch gere ses bannieres
+    var usesAppleCenter: Bool { appleCenter || !hideBanner || !showNotifications }
     @Published var sideWidget = SideWidget(rawValue: Prefs.store.string(forKey: "sideWidget") ?? "") ?? .day { didSet { Prefs.store.set(sideWidget.rawValue, forKey: "sideWidget") } }
     @Published var tabOrder: [String] = Prefs.store.stringArray(forKey: "tabOrder") ?? [] { didSet { Prefs.store.set(tabOrder, forKey: "tabOrder") } }
     @Published var autoUpdate = Prefs.flag("autoUpdate", true) { didSet { Prefs.store.set(autoUpdate, forKey: "autoUpdate") } }
@@ -176,7 +229,7 @@ final class Prefs: ObservableObject {
 
 // MARK: - Etats de l'encoche
 enum NotchTab: String, CaseIterable, Identifiable {
-    case home, files, clipboard, notes, apps, timer, weather, tools, mirror
+    case home, alerts, files, clipboard, notes, apps, timer, weather, tools, mirror
     var id: String { rawValue }
 
     static func visible(_ prefs: Prefs) -> [NotchTab] {
@@ -190,11 +243,12 @@ enum NotchTab: String, CaseIterable, Identifiable {
     }
 
     // Le miroir s'ouvre depuis les outils
-    static let bar: [NotchTab] = [.home, .files, .clipboard, .notes, .apps, .timer, .weather, .tools]
+    static let bar: [NotchTab] = [.home, .alerts, .files, .clipboard, .notes, .apps, .timer, .weather, .tools]
 
     var icon: String {
         switch self {
         case .home: return "house.fill"
+        case .alerts: return "bell.fill"
         case .files: return "tray.fill"
         case .clipboard: return "doc.on.clipboard.fill"
         case .notes: return "note.text"
@@ -209,6 +263,7 @@ enum NotchTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .home: return "Accueil"
+        case .alerts: return "Notifications"
         case .files: return "Fichiers"
         case .clipboard: return "Presse-papiers"
         case .notes: return "Notes et rappels"
@@ -241,6 +296,8 @@ enum LiveState: Equatable {
     case timer
     case music
     case track
+    case event      // rendez-vous qui approche
+    case download
     case waiting    // alertes repliees, en attente d'une reponse
 }
 
@@ -262,12 +319,17 @@ final class NotchModel: ObservableObject {
     let shortcuts = AppleShortcuts()
     let launcher = Launcher()
     let inbox = Inbox()
+    let downloads = Downloads()
+    let screenshots = Screenshots()
     lazy var routes = AudioRoutes(sound: sound)
 
     @Published var preview: PreviewMode?
     @Published var isOpen = false
     // Un fichier est en train d'etre glisse pres de l'encoche
     @Published var fileDrag = false
+    // Une app est en plein ecran : l'encoche fermee s'efface
+    @Published var fullscreen = false
+    var concealed: Bool { fullscreen && !isOpen && notice == nil && preview == nil }
     @Published var hovering = false
     @Published var tab: NotchTab = .home
     @Published var notice: Notice?
@@ -283,7 +345,7 @@ final class NotchModel: ObservableObject {
 
     // Assez large pour que les onglets ne passent jamais sous l'encoche
     var openWidth: CGFloat {
-        let tabs = CGFloat(NotchTab.visible(prefs).count) * 30 + 20
+        let tabs = CGFloat(NotchTab.visible(prefs).count) * 27 + 20
         return max(NotchModel.baseWidth * scale, notch.width + max(tabs, 130) * 2)
     }
 
@@ -304,8 +366,10 @@ final class NotchModel: ObservableObject {
 
     var live: LiveState {
         if let notice = notice { return .notice(notice) }
-        if !inbox.messages.isEmpty && !inbox.expanded { return .waiting }
+        if prefs.alertBell && !inbox.messages.isEmpty && !inbox.expanded { return .waiting }
         if countdown.isActive { return .timer }
+        if prefs.liveEvent && agenda.next != nil { return .event }
+        if prefs.showDownloads && downloads.current != nil { return .download }
         if prefs.liveMusic && music.hasTrack && music.playing {
             return showingTrack ? .track : .music
         }
@@ -318,7 +382,7 @@ final class NotchModel: ObservableObject {
         switch live {
         case .idle: return 0
         case .notice: return 112
-        case .timer: return 60
+        case .timer, .event, .download: return 60
         case .music, .track, .waiting: return closedInset + closedArt + Design.closedMargin
         }
     }
@@ -926,6 +990,17 @@ final class Agenda: ObservableObject {
     private var soon: [(String, String, Date)] = []
     private var announced = Set<String>()
     var onSoon: ((String, Int) -> Void)?
+
+    // Prochain rendez-vous assez proche pour s'afficher dans l'encoche fermee
+    private(set) var next: (title: String, start: Date)?
+    var onChange: (() -> Void)?
+    var nextText: String { next.map { "\(max(1, Int(($0.start.timeIntervalSinceNow / 60).rounded(.up)))) min" } ?? "" }
+
+    func updateNext(_ minutes: Double) {
+        let had = next != nil
+        next = soon.first { $0.2.timeIntervalSinceNow > 0 && $0.2.timeIntervalSinceNow <= minutes * 60 }.map { ($0.1, $0.2) }
+        if had || next != nil { onChange?() }
+    }
 
     // Appele regulierement : previent une fois, cinq minutes avant
     func checkSoon() {
@@ -1643,6 +1718,48 @@ final class Downloads {
 
     var active: Bool { source != nil }
 
+    // Fichier en train d'arriver : part connue (Safari) ou taille deja recue
+    private(set) var current: (name: String, part: Double?, bytes: Int64)?
+    var onChange: (() -> Void)?
+    private var ticker: Timer?
+    private static let endings = [".crdownload", ".download", ".part", ".opdownload"]
+
+    var text: String {
+        guard let current = current else { return "" }
+        if let part = current.part { return "\(Int(part * 100)) %" }
+        return current.bytes < 1_000_000_000 ? "\(current.bytes / 1_000_000) Mo" : String(format: "%.1f Go", Double(current.bytes) / 1_000_000_000)
+    }
+
+    private func follow() {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { name in Downloads.endings.contains { name.hasSuffix($0) } }
+        var latest: (name: String, part: Double?, bytes: Int64)?
+        for name in names {
+            var path = folder + "/" + name
+            var part: Double?
+            // Safari range le fichier et son avancement dans un dossier
+            if let info = NSDictionary(contentsOfFile: path + "/Info.plist") {
+                let done = (info["DownloadEntryProgressBytesSoFar"] as? NSNumber)?.doubleValue ?? 0
+                let total = (info["DownloadEntryProgressTotalToLoad"] as? NSNumber)?.doubleValue ?? 0
+                if total > 0 { part = min(1, done / total) }
+                path += "/" + (name as NSString).deletingPathExtension
+            }
+            guard let facts = try? FileManager.default.attributesOfItem(atPath: path),
+                  let date = facts[.modificationDate] as? Date, Date().timeIntervalSince(date) < 15 else { continue }
+            latest = (name, part, (facts[.size] as? NSNumber)?.int64Value ?? 0)
+        }
+        let changed = current != nil || latest != nil
+        current = latest
+        if latest == nil {
+            ticker?.invalidate()
+            ticker = nil
+        } else if ticker == nil {
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in DispatchQueue.main.async { self?.follow() } }
+            RunLoop.main.add(timer, forMode: .common)
+            ticker = timer
+        }
+        if changed { onChange?() }
+    }
+
     func start() {
         guard source == nil else { return }
         let descriptor = open(folder, O_EVTONLY)
@@ -1658,17 +1775,21 @@ final class Downloads {
     func stop() {
         source?.cancel()
         source = nil
+        ticker?.invalidate()
+        ticker = nil
+        current = nil
     }
 
     // Les fichiers en cours portent une extension provisoire selon le navigateur
     private func list() -> [String] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
         return names.filter { name in
-            !name.hasPrefix(".") && ![".crdownload", ".download", ".part", ".opdownload"].contains { name.hasSuffix($0) }
+            !name.hasPrefix(".") && !Downloads.endings.contains { name.hasSuffix($0) }
         }
     }
 
     private func changed() {
+        follow()
         let now = Set(list())
         let fresh = now.subtracting(known)
         known = now
@@ -1677,14 +1798,66 @@ final class Downloads {
     }
 }
 
-// MARK: - Raccourci clavier global (controle + option + N)
+// MARK: - Captures d'ecran
+final class Screenshots {
+    private var source: DispatchSourceFileSystemObject?
+    private var known = Set<String>()
+    var onNew: ((URL) -> Void)?
+    var active: Bool { source != nil }
+
+    // Dossier choisi dans l'app Capture d'ecran, sinon le Bureau
+    private let folder: String = {
+        let chosen = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location") ?? ""
+        return chosen.isEmpty ? NSHomeDirectory() + "/Desktop" : (chosen as NSString).expandingTildeInPath
+    }()
+
+    private func list() -> Set<String> {
+        Set(((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { !$0.hasPrefix(".") })
+    }
+
+    func start() {
+        guard source == nil else { return }
+        let descriptor = open(folder, O_EVTONLY)
+        guard descriptor >= 0 else { return }
+        known = list()
+        let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+        watcher.setEventHandler { [weak self] in self?.changed() }
+        watcher.setCancelHandler { Darwin.close(descriptor) }
+        watcher.resume()
+        source = watcher
+    }
+
+    func stop() {
+        source?.cancel()
+        source = nil
+    }
+
+    private func changed() {
+        let now = list()
+        let fresh = now.subtracting(known)
+        known = now
+        for name in fresh {
+            let path = folder + "/" + name
+            // macOS marque ses captures juste apres les avoir ecrites
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                if getxattr(path, "com.apple.metadata:kMDItemIsScreenCapture", nil, 0, 0, 0) > 0 { self?.onNew?(URL(fileURLWithPath: path)) }
+            }
+        }
+    }
+}
+
+// MARK: - Raccourci clavier global
 final class HotKey {
     private var key: EventHotKeyRef?
     private var handler: EventHandlerRef?
     var onPress: (() -> Void)?
 
-    func start() {
+    private var current: Shortcut?
+
+    func start(_ shortcut: Shortcut) {
+        if current != shortcut { stop() }
         guard key == nil else { return }
+        current = shortcut
         if handler == nil {
             var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
             let callback: EventHandlerUPP = { _, _, pointer in
@@ -1696,7 +1869,7 @@ final class HotKey {
             InstallEventHandler(GetApplicationEventTarget(), callback, 1, &kind, Unmanaged.passUnretained(self).toOpaque(), &handler)
         }
         let id = EventHotKeyID(signature: OSType(0x4D594E54), id: 1)
-        RegisterEventHotKey(UInt32(kVK_ANSI_N), UInt32(controlKey | optionKey), id, GetApplicationEventTarget(), 0, &key)
+        RegisterEventHotKey(UInt32(shortcut.code), UInt32(shortcut.keys), id, GetApplicationEventTarget(), 0, &key)
     }
 
     func stop() {
@@ -2302,7 +2475,7 @@ final class Inbox: ObservableObject {
             if let index = messages.firstIndex(where: { $0.id == item.id }), messages[index].date != item.date { messages[index] = item }
             if let index = history.firstIndex(where: { $0.id == item.id }), history[index].date != item.date { history[index] = item }
         }
-        for item in fresh.reversed() where !cleared.contains(item.key) && !history.contains(where: { $0.key == item.key && (listed || $0.id == item.id) }) {
+        for item in fresh.reversed() where !(listed && cleared.contains(item.key)) && !history.contains(where: { $0.key == item.key && (listed || $0.id == item.id) }) {
             history.insert(item, at: 0)
             onApp?(item.app)
         }
@@ -2569,7 +2742,6 @@ struct IslandMorph: ViewModifier {
 struct IslandView: View {
     @ObservedObject var inbox: Inbox
     @ObservedObject var prefs: Prefs
-    static let width: CGFloat = 372
     static let gap: CGFloat = 8
     static let radius: CGFloat = 26
     static let margin: CGFloat = 12
@@ -2603,14 +2775,14 @@ struct IslandView: View {
     }
 
     private func card(_ message: Message) -> some View {
-        MessageCard(inbox: inbox, message: message, ink: look.isLight ? .black : .white)
+        MessageCard(inbox: inbox, prefs: prefs, message: message, ink: look.isLight ? .black : .white)
             .padding(IslandView.margin)
-            .frame(width: IslandView.width)
+            .frame(width: CGFloat(prefs.alertWidth))
             .background(NotchFill(shape: shape, edge: shape, look: look, custom: true, radius: IslandView.radius, shadow: 0.35))
             .background(alignment: .bottom) {
                 // Les autres notifications depassent un peu dessous
                 if inbox.messages.count > 1 {
-                    shape.fill(Color(white: 0.2)).frame(width: IslandView.width - 32, height: 50).offset(y: 7)
+                    shape.fill(Color(white: 0.2)).frame(width: CGFloat(prefs.alertWidth) - 32, height: 50).offset(y: 7)
                 }
             }
             .background(GeometryReader { space in
@@ -2624,6 +2796,7 @@ struct IslandView: View {
 
 struct MessageCard: View {
     @ObservedObject var inbox: Inbox
+    @ObservedObject var prefs: Prefs
     let message: Message
     let ink: Color
 
@@ -2635,16 +2808,21 @@ struct MessageCard: View {
                     if !message.app.isEmpty {
                         Text(message.app).font(.system(size: 10, weight: .medium)).foregroundStyle(ink.opacity(0.55)).lineLimit(1)
                     }
-                    Text(message.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    if !message.subtitle.isEmpty {
-                        Text(message.subtitle).font(.system(size: 12, weight: .medium)).foregroundStyle(ink.opacity(0.9)).lineLimit(inbox.reading ? 3 : 1)
-                    }
-                    if !message.body.isEmpty {
-                        Text(message.body)
-                            .font(.system(size: 12))
-                            .foregroundStyle(ink.opacity(0.75))
-                            .lineLimit(inbox.reading ? 10 : 2)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if prefs.alertContent || inbox.reading {
+                        Text(message.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        if !message.subtitle.isEmpty {
+                            Text(message.subtitle).font(.system(size: 12, weight: .medium)).foregroundStyle(ink.opacity(0.9)).lineLimit(inbox.reading ? 3 : 1)
+                        }
+                        if !message.body.isEmpty {
+                            Text(message.body)
+                                .font(.system(size: 12))
+                                .foregroundStyle(ink.opacity(0.75))
+                                .lineLimit(inbox.reading ? 10 : Int(prefs.alertLines))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Text("Nouvelle notification").font(.system(size: 13, weight: .semibold))
+                        Text("Passe la souris pour la lire").font(.system(size: 12)).foregroundStyle(ink.opacity(0.75))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2813,7 +2991,7 @@ struct RootView: View {
         Design.ink = light ? .black : .white
         Design.inner = model.innerRadius
         return VStack(spacing: 0) {
-            notchBody
+            notchBody.opacity(model.concealed ? 0 : 1)
             // Derriere l'encoche : la notification semble en sortir
             ZStack(alignment: .top) {
                 if model.fileDrag && !model.isOpen {
@@ -2966,6 +3144,10 @@ struct ClosedView: View {
             .padding(.leading, max(10, (model.barHeight - 12) / 2))
         case .waiting:
             Image(systemName: "bell.badge.fill").font(.system(size: 12)).foregroundStyle(.orange)
+        case .event:
+            Image(systemName: "calendar").font(.system(size: 12, weight: .semibold)).foregroundStyle(.red)
+        case .download:
+            Image(systemName: "arrow.down.circle.fill").font(.system(size: 13)).foregroundStyle(.green)
         case .timer:
             Image(systemName: countdown.running ? "timer" : "pause.fill")
                 .font(.system(size: 12, weight: .semibold))
@@ -2997,6 +3179,10 @@ struct ClosedView: View {
             .padding(.trailing, max(10, (model.barHeight - 12) / 2))
         case .waiting:
             Text("\(inbox.messages.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Design.ink)
+        case .event:
+            Text(model.agenda.nextText).font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(Design.ink)
+        case .download:
+            Text(model.downloads.text).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Design.ink)
         case .timer:
             Text(countdown.text)
                 .font(.system(size: 12, weight: .semibold))
@@ -3115,12 +3301,12 @@ struct OpenView: View {
     }
 
     private var tabs: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 1) {
             ForEach(NotchTab.visible(prefs)) { tab in
                 Button { model.tab = tab } label: {
                     Image(systemName: tab.icon)
                         .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 28, height: 22)
+                        .frame(width: 26, height: 22)
                         .foregroundStyle(Design.ink.opacity(selected(tab) ? 1 : 0.5))
                         .background(Capsule().fill(Design.ink.opacity(selected(tab) ? 0.16 : 0)))
                         .contentShape(Rectangle())
@@ -3170,6 +3356,7 @@ struct OpenView: View {
     @ViewBuilder private var page: some View {
         switch model.tab {
         case .home: HomePage(model: model, prefs: model.prefs)
+        case .alerts: AlertsPage(inbox: model.inbox, prefs: model.prefs)
         case .files: FilesPage(shelf: model.shelf)
         case .timer: TimerPage(countdown: model.countdown)
         case .mirror: MirrorPage(camera: model.camera)
@@ -3182,25 +3369,153 @@ struct OpenView: View {
     }
 }
 
+// Centre de notifications dans l'encoche
+struct AlertsPage: View {
+    @ObservedObject var inbox: Inbox
+    @ObservedObject var prefs: Prefs
+
+    var body: some View {
+        if !prefs.showNotifications || !inbox.trusted {
+            empty("bell.slash", "Active les notifications dans les réglages de MyNotch")
+        } else if inbox.history.isEmpty {
+            empty("bell", "Rien de nouveau")
+        } else {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 2) {
+                            choice(nil, "Toutes", inbox.history.count)
+                            ForEach(inbox.apps, id: \.self) { app in
+                                choice(app, app.isEmpty ? "Autres" : app, inbox.history.filter { $0.app == app }.count)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button(inbox.filter == nil ? "Tout effacer" : "Effacer") { inbox.forgetShown() }.buttonStyle(PillStyle())
+                }
+                .frame(width: 132)
+                Rectangle().fill(Design.ink.opacity(0.12)).frame(width: 1)
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 6) {
+                        ForEach(inbox.shownHistory) { AlertRow(inbox: inbox, message: $0, lines: 2) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func choice(_ app: String?, _ title: String, _ count: Int) -> some View {
+        Button { inbox.filter = app } label: {
+            HStack(spacing: 6) {
+                Text(title).lineLimit(1)
+                Spacer(minLength: 4)
+                Text("\(count)").monospacedDigit().foregroundStyle(Design.ink.opacity(0.5))
+            }
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Design.ink.opacity(inbox.filter == app ? 0.16 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func empty(_ icon: String, _ text: String) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 22))
+            Text(text).font(.system(size: 12))
+        }
+        .foregroundStyle(Design.ink.opacity(0.5))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct AlertRow: View {
+    let inbox: Inbox
+    let message: Message
+    let lines: Int
+
+    private static let hour: DateFormatter = {
+        let format = DateFormatter()
+        format.dateFormat = "HH:mm"
+        return format
+    }()
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            if let image = message.icon {
+                Image(nsImage: image).resizable().frame(width: 26, height: 26)
+            } else {
+                Image(systemName: "bell.fill").font(.system(size: 12)).foregroundStyle(.orange).frame(width: 26, height: 26)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(message.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(AlertRow.hour.string(from: message.date)).font(.system(size: 10)).monospacedDigit().foregroundStyle(Design.ink.opacity(0.5))
+                }
+                let rest = [message.subtitle, message.body].filter { !$0.isEmpty }.joined(separator: "\n")
+                if !rest.isEmpty {
+                    Text(rest).font(.system(size: 11)).foregroundStyle(Design.ink.opacity(0.7)).lineLimit(lines)
+                }
+            }
+            Button { inbox.forget(message) } label: {
+                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Design.ink.opacity(0.6))
+                    .frame(width: 18, height: 18).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Effacer la notification")
+        }
+        .padding(7)
+        .background(RoundedRectangle(cornerRadius: Design.inner, style: .continuous).fill(Design.ink.opacity(0.08)))
+        .contentShape(Rectangle())
+        .onTapGesture { inbox.open(message) }
+    }
+}
+
+// Version courte pour l'accueil
+struct AlertsPanel: View {
+    @ObservedObject var inbox: Inbox
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Notifications").font(.system(size: 12, weight: .semibold))
+            if inbox.history.isEmpty {
+                Text("Rien de nouveau").font(.system(size: 11)).foregroundStyle(Design.ink.opacity(0.5))
+            }
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: 5) {
+                    ForEach(inbox.history.prefix(10)) { AlertRow(inbox: inbox, message: $0, lines: 1) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
 struct HomePage: View {
     let model: NotchModel
     @ObservedObject var prefs: Prefs
 
     var body: some View {
         HStack(spacing: 16) {
-            MusicPanel(music: model.music, routes: model.routes, side: NotchModel.openContent - Design.top - model.margin, radius: model.innerRadius).frame(maxWidth: .infinity)
+            widget(prefs.mainWidget).frame(maxWidth: .infinity)
             if prefs.sideWidget != .none {
                 Rectangle().fill(Design.ink.opacity(0.12)).frame(width: 1)
-                side.frame(width: 210)
+                // La musique a besoin de place pour ses commandes
+                widget(prefs.sideWidget).frame(width: prefs.sideWidget == .music ? 330 : 210)
             }
         }
     }
 
-    @ViewBuilder private var side: some View {
-        switch prefs.sideWidget {
+    @ViewBuilder private func widget(_ kind: SideWidget) -> some View {
+        switch kind {
+        case .music: MusicPanel(music: model.music, routes: model.routes, side: NotchModel.openContent - Design.top - model.margin, radius: model.innerRadius)
+        case .alerts: AlertsPanel(inbox: model.inbox)
         case .month: MonthPanel()
         case .reminders: TodoPanel(notes: model.notes)
-        default: DayPanel(agenda: model.agenda, weather: model.weather, prefs: model.prefs)
+        case .day: DayPanel(agenda: model.agenda, weather: model.weather, prefs: model.prefs)
+        case .none: EmptyView()
         }
     }
 }
@@ -4038,19 +4353,21 @@ final class SettingsState: ObservableObject {
     @Published var login = SMAppService.mainApp.status == .enabled
     @Published var city = ""
     @Published var cityMessage = ""
+    @Published var themeName = ""
     @Published var previewOpen = true
     @Published var page = SettingsPage.look
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case look, opening, alerts, tabs, app
+    case look, opening, notifications, alerts, tabs, app
     var id: String { rawValue }
     var title: String {
         switch self {
         case .look: return "Apparence"
         case .opening: return "Ouverture"
-        case .alerts: return "Annonces"
-        case .tabs: return "Onglets"
+        case .notifications: return "Notifications"
+        case .alerts: return "En direct"
+        case .tabs: return "Contenu"
         case .app: return "App"
         }
     }
@@ -4080,7 +4397,7 @@ struct SettingsView: View {
             .padding([.horizontal, .top], 20)
             Form { page }.formStyle(.grouped)
         }
-        .frame(width: 500, height: 520)
+        .frame(width: 580, height: 540)
         .onChange(of: state.login) { _, wanted in setLogin(wanted) }
     }
 
@@ -4088,6 +4405,7 @@ struct SettingsView: View {
         switch state.page {
         case .look: lookPage
         case .opening: openingPage
+        case .notifications: notificationsPage
         case .alerts: alertsPage
         case .tabs: tabsPage
         case .app: appPage
@@ -4142,6 +4460,24 @@ struct SettingsView: View {
             Button("Revenir à l'apparence d'origine") { prefs.look = Look() }
                 .disabled(prefs.look == Look())
         }
+        Section {
+            ForEach(prefs.themes.keys.sorted(), id: \.self) { name in
+                HStack {
+                    Text(name)
+                    Spacer()
+                    Button("Appliquer") { if let look = prefs.themes[name] { prefs.look = look } }.disabled(prefs.themes[name] == prefs.look)
+                    Button { prefs.themes[name] = nil } label: { Image(systemName: "trash") }.buttonStyle(.borderless).accessibilityLabel("Supprimer \(name)")
+                }
+            }
+            HStack {
+                TextField("Nouveau thème", text: $state.themeName, prompt: Text("Nom")).onSubmit { saveTheme() }
+                Button("Enregistrer") { saveTheme() }.disabled(state.themeName.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        } header: {
+            Text("Mes thèmes")
+        } footer: {
+            Text("Garde toute l'apparence actuelle : couleur, matière, tailles, arrondis et bordure.")
+        }
     }
 
     @ViewBuilder private var openingPage: some View {
@@ -4157,21 +4493,46 @@ struct SettingsView: View {
                 Toggle("La refermer en cliquant ailleurs", isOn: $prefs.closeOutside)
             }
         } footer: {
-            Text(prefs.openOnHover ? "Un clic l'ouvre aussi tout de suite." : "Pour la refermer : clic au centre de l'encoche, flèche en haut à droite ou ⌃⌥N.")
+            Text(prefs.openOnHover ? "Un clic l'ouvre aussi tout de suite." : "Pour la refermer : clic au centre de l'encoche, flèche en haut à droite ou raccourci clavier.")
         }
         Section("Commandes") {
-            Toggle("Raccourci clavier ⌃⌥N", isOn: $prefs.hotKey)
+            Toggle("Raccourci clavier", isOn: $prefs.hotKey)
+            if prefs.hotKey {
+                Picker("Touches", selection: $prefs.shortcut) {
+                    ForEach(Shortcut.allCases) { item in Text(item.title).tag(item) }
+                }
+            }
             Toggle("Gestes à deux doigts sur l'encoche", isOn: $prefs.gestures)
             Toggle("Petite vibration du trackpad à l'ouverture", isOn: $prefs.haptics)
+        }
+        Section {
+            Picker("Écran", selection: $prefs.screenName) {
+                Text("Celui avec l'encoche").tag("")
+                Text("Écran principal").tag("main")
+                ForEach(screens, id: \.self) { name in Text(name).tag(name) }
+            }
             Toggle("Afficher aussi sur un écran sans encoche", isOn: $prefs.plainScreens)
+            Toggle("La masquer quand une app est en plein écran", isOn: $prefs.hideFullscreen)
+        } header: {
+            Text("Écran")
+        } footer: {
+            Text("En plein écran, les notifications et les annonces s'affichent quand même.")
         }
     }
 
-    @ViewBuilder private var alertsPage: some View {
+    private var screens: [String] {
+        var names = NSScreen.screens.map { $0.localizedName }
+        // Un ecran debranche reste choisi
+        if !["", "main"].contains(prefs.screenName), !names.contains(prefs.screenName) { names.append(prefs.screenName) }
+        return names
+    }
+
+    @ViewBuilder private var notificationsPage: some View {
         Section {
             Toggle("Mails, messages et notifications des apps", isOn: $prefs.showNotifications)
             if prefs.showNotifications {
                 Toggle("Cacher la bannière d'Apple en haut à droite", isOn: $prefs.hideBanner)
+                Toggle("Garder le centre de notifications d'Apple", isOn: $prefs.appleCenter).disabled(!prefs.hideBanner)
                 if !inbox.trusted {
                     HStack {
                         Label("Il manque l'autorisation Accessibilité", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -4183,8 +4544,32 @@ struct SettingsView: View {
         } header: {
             Text("Notifications dans l'encoche")
         } footer: {
-            Text("Seules les apps réglées sur Bannières ou Alertes dans Réglages Système > Notifications apparaissent. Le mode Ne pas déranger est respecté.")
+            Text(prefs.appleCenter ? "Le geste à deux doigts depuis le bord droit et l'horloge ouvrent le centre d'Apple." : "Le geste à deux doigts depuis le bord droit et l'horloge ouvrent le centre dans l'encoche.")
         }
+        if prefs.showNotifications {
+            Section("Carte") {
+                slider("Durée d'affichage", $prefs.alertSeconds, 2...20, 1) { "\(Int($0)) s" }
+                slider("Largeur", $prefs.alertWidth, 300...480, 4, points)
+                slider("Lignes de texte", $prefs.alertLines, 1...5, 1) { "\(Int($0))" }
+                Toggle("Montrer le contenu sans passer la souris", isOn: $prefs.alertContent)
+                Toggle("Cloche quand une alerte attend", isOn: $prefs.alertBell)
+            }
+            Section {
+                if prefs.alertApps.isEmpty { Text("Les apps apparaîtront ici à leur première notification.").foregroundStyle(.secondary) }
+                ForEach(prefs.alertApps, id: \.self) { app in
+                    Picker(app, selection: mode(app)) {
+                        ForEach(AlertMode.allCases) { item in Text(item.title).tag(item) }
+                    }
+                }
+            } header: {
+                Text("App par app")
+            } footer: {
+                Text("Seules les apps réglées sur Bannières ou Alertes dans Réglages Système > Notifications apparaissent. Le mode Ne pas déranger est respecté.")
+            }
+        }
+    }
+
+    @ViewBuilder private var alertsPage: some View {
         Section("Musique et son") {
             Toggle("Musique en cours", isOn: $prefs.liveMusic)
             Toggle("Titre à chaque nouveau morceau", isOn: $prefs.announceTrack)
@@ -4195,12 +4580,15 @@ struct SettingsView: View {
         Section("Mac") {
             Toggle("Batterie : branchement et niveau faible", isOn: $prefs.showBattery)
             Toggle("Événement du calendrier, 5 min avant", isOn: $prefs.showEvents)
+            Toggle("Temps restant avant le prochain rendez-vous", isOn: $prefs.liveEvent)
+            if prefs.liveEvent { slider("À partir de", $prefs.eventMinutes, 5...60, 5) { "\(Int($0)) min" } }
             Toggle("Micro ou caméra utilisés", isOn: $prefs.showPrivacy)
             Toggle("Déverrouillage du Mac", isOn: $prefs.showUnlock)
         }
         Section {
             Toggle("Appareils Bluetooth connectés ou déconnectés", isOn: $prefs.showBluetooth)
-            Toggle("Fin de téléchargement", isOn: $prefs.showDownloads)
+            Toggle("Téléchargements : avancement et fin", isOn: $prefs.showDownloads)
+            Toggle("Captures d'écran gardées dans Fichiers", isOn: $prefs.keepScreenshots)
             Toggle("Remplacer les affichages volume et luminosité d'Apple", isOn: $prefs.replaceHUD)
         } header: {
             Text("Avec une autorisation de macOS")
@@ -4224,7 +4612,10 @@ struct SettingsView: View {
             }
         }
         Section("Contenu") {
-            Picker("Accueil, colonne de droite", selection: $prefs.sideWidget) {
+            Picker("Accueil, à gauche", selection: $prefs.mainWidget) {
+                ForEach(SideWidget.allCases.filter { $0 != .none }) { widget in Text(widget.title).tag(widget) }
+            }
+            Picker("Accueil, à droite", selection: $prefs.sideWidget) {
                 ForEach(SideWidget.allCases) { widget in Text(widget.title).tag(widget) }
             }
             Toggle("Historique du presse-papiers", isOn: $clipboard.enabled)
@@ -4246,6 +4637,17 @@ struct SettingsView: View {
                 Button("Rechercher une mise à jour") { Updater.check(manual: true) }
             }
         }
+    }
+
+    private func saveTheme() {
+        let name = state.themeName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        prefs.themes[name] = prefs.look
+        state.themeName = ""
+    }
+
+    private func mode(_ app: String) -> Binding<AlertMode> {
+        Binding(get: { prefs.alertMode(app) }, set: { prefs.alertModes[app] = $0.rawValue })
     }
 
     private func shown(_ tab: NotchTab) -> Binding<Bool> {
@@ -4431,7 +4833,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var model = NotchModel(prefs: prefs)
     private let keys = MediaKeys()
     private let hotKey = HotKey()
-    private let downloads = Downloads()
+    private var downloads: Downloads { model.downloads }
     private let sampler = NSColorSampler()
     private var tabWatch: AnyCancellable?
     private var lookWatch: AnyCancellable?
@@ -4455,7 +4857,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var screenFrame = NSRect.zero
     private var keysPrompted = false
     private var waitingForMouse = false
-    private var placedPlain = true
+    private var placed = ""
+    private var placement: String { "\(prefs.plainScreens)|\(prefs.screenName)" }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         makePanel()
@@ -4483,8 +4886,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func syncKeys() {
-        if prefs.plainScreens != placedPlain { place() }
-        if prefs.hotKey { hotKey.start() } else { hotKey.stop() }
+        if placement != placed { place() }
+        checkFullscreen()
+        if prefs.hotKey { hotKey.start(prefs.shortcut) } else { hotKey.stop() }
         if prefs.showDownloads != downloads.active {
             if prefs.showDownloads { downloads.start() } else { downloads.stop() }
         }
@@ -4494,6 +4898,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if prefs.showPrivacy { privacy.check() }
         // L'autorisation n'est demandee toute seule qu'une fois ; ensuite, depuis les Reglages
         let asked = Prefs.store.bool(forKey: "askedAccess")
+        model.inbox.appleCenter = prefs.usesAppleCenter
+        model.inbox.seconds = prefs.alertSeconds
+        if prefs.keepScreenshots != model.screenshots.active {
+            if prefs.keepScreenshots { model.screenshots.start() } else { model.screenshots.stop() }
+        }
         model.inbox.sync(prefs.showNotifications, hide: prefs.hideBanner, prompt: !asked)
         if prefs.showNotifications && !asked { Prefs.store.set(true, forKey: "askedAccess") }
         ticks += 1
@@ -4501,6 +4910,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Les evenements sont relus toutes les cinq minutes
             if ticks % 100 == 1 { model.agenda.refresh() }
             model.agenda.checkSoon()
+            model.agenda.updateNext(prefs.eventMinutes)
         }
         if prefs.replaceHUD {
             if !keys.active {
@@ -4588,6 +4998,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.objectWillChange.send()
             DispatchQueue.main.async { self?.mouse(.mouseMoved) }
         }
+        model.inbox.mode = { prefs.alertMode($0) }
+        model.inbox.onApp = { app in
+            if !app.isEmpty && !prefs.alertApps.contains(app) { prefs.alertApps.append(app) }
+        }
+        model.inbox.onCenter = { [weak self] open in self?.centerChanged(open) }
+        model.agenda.onChange = { model.objectWillChange.send() }
+        model.downloads.onChange = { model.objectWillChange.send() }
+        model.screenshots.onNew = { url in
+            model.shelf.add(url)
+            model.show(Notice(icon: "camera.viewfinder", text: "Capture", value: "Gardée", tint: .green), seconds: 2.5)
+        }
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(checkFullscreen), name: name, object: nil)
+        }
         model.agenda.onSoon = { title, minutes in
             guard prefs.showEvents else { return }
             model.show(Notice(icon: "calendar", text: "Bientôt", value: "dans \(minutes) min", tint: .red, detail: title), seconds: 8)
@@ -4596,6 +5020,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.music.start()
         model.power.start()
         model.sound.start()
+    }
+
+    // Geste d'Apple ou horloge : le centre s'ouvre dans l'encoche
+    private func centerChanged(_ shown: Bool) {
+        if shown {
+            guard model.preview == nil else { return }
+            if !model.isOpen { waitingForMouse = true }
+            open(.alerts)
+        } else if model.isOpen, model.tab == .alerts, model.preview == nil, !area(margin: 10).contains(NSEvent.mouseLocation) {
+            close()
+        }
+    }
+
+    @objc private func checkFullscreen() {
+        var full = false
+        if prefs.hideFullscreen, AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() {
+            let target = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(target, 0.2)
+            var window: CFTypeRef?
+            var state: CFTypeRef?
+            if AXUIElementCopyAttributeValue(target, "AXFocusedWindow" as CFString, &window) == .success, let window = window,
+               CFGetTypeID(window) == AXUIElementGetTypeID(),
+               AXUIElementCopyAttributeValue(window as! AXUIElement, "AXFullScreen" as CFString, &state) == .success { full = state as? Bool ?? false }
+        }
+        if model.fullscreen != full { model.fullscreen = full }
     }
 
     @objc private func unlocked() {
@@ -4780,14 +5229,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func place() {
         guard let panel = panel else { return }
-        placedPlain = prefs.plainScreens
-        let real = NSScreen.screens.first { $0.safeAreaInsets.top > 0 }
-        guard let screen = real ?? (prefs.plainScreens ? NSScreen.screens.first : nil) else {
+        placed = placement
+        let chosen = prefs.screenName == "main" ? NSScreen.screens.first : NSScreen.screens.first { $0.localizedName == prefs.screenName }
+        let notched = NSScreen.screens.first { $0.safeAreaInsets.top > 0 }
+        guard let screen = chosen ?? notched ?? (prefs.plainScreens ? NSScreen.screens.first : nil) else {
             screenFrame = .zero
             panel.orderOut(nil)
             return
         }
         screenFrame = screen.frame
+        let real = screen.safeAreaInsets.top > 0 ? screen : nil
         model.hasRealNotch = real != nil
         if real != nil {
             let left = screen.auxiliaryTopLeftArea?.width ?? 0
@@ -4862,8 +5313,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var islandArea: NSRect {
         guard model.inbox.expanded, !model.inbox.messages.isEmpty else { return .zero }
         let height = model.inbox.cardHeight + IslandView.gap
-        return NSRect(x: screenFrame.midX - IslandView.width / 2, y: screenFrame.maxY - model.size.height - height,
-                      width: IslandView.width, height: height)
+        return NSRect(x: screenFrame.midX - CGFloat(prefs.alertWidth) / 2, y: screenFrame.maxY - model.size.height - height,
+                      width: CGFloat(prefs.alertWidth), height: height)
     }
 
     private func mouse(_ type: NSEvent.EventType) {
@@ -4883,7 +5334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         default:
             break
         }
-        let inside = area(margin: model.isOpen ? 10 : 0).contains(point)
+        let inside = !model.concealed && area(margin: model.isOpen ? 10 : 0).contains(point)
         let onCard = model.fileDrag && !model.isOpen
             ? dragArea(DropZone.size.width, model.size.height + IslandView.gap + DropZone.size.height).contains(point)
             : islandArea.contains(point)
@@ -4942,14 +5393,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         openWork?.cancel()
         openWork = nil
         if let tab = tab { model.tab = tab }
-        if model.tab != .home, prefs.hiddenTabs.contains(model.tab.rawValue) { model.tab = .home }
+        if tab == nil, model.tab != .home, prefs.hiddenTabs.contains(model.tab.rawValue) { model.tab = .home }
         guard !model.isOpen else { return }
         model.shelf.refresh()
         model.agenda.refresh()
         model.notes.refresh()
         model.routes.refresh()
         model.launcher.refresh()
-        if !model.inbox.messages.isEmpty { model.inbox.expand(6) }
+        if !model.inbox.messages.isEmpty, model.tab != .alerts { model.inbox.expand(6) }
         model.weather.refresh(prefs)
         model.hovering = false
         model.isOpen = true
@@ -5021,7 +5472,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         // Sous l'encoche ouverte, pour voir l'apercu pendant les reglages
         if let window = settingsWindow, !window.isVisible {
-            window.setContentSize(NSSize(width: 500, height: 520))
+            window.setContentSize(NSSize(width: 580, height: 540))
             let screen = panel?.screen ?? NSScreen.main
             let area = screen?.visibleFrame ?? .zero
             let top = (screen?.frame.maxY ?? 0) - model.notch.height - NotchModel.openContent * NotchModel.maxScale - 20

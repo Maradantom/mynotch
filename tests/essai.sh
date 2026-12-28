@@ -55,14 +55,14 @@ for c in "Idee bois" {
 }
 S
 swiftc clavier.swift -o clavier; ./clavier; sleep 1
-./souris -285 14 clic; sleep 1.5; ./souris 143 144 clic; sleep 3; photo fichiers; ls /tmp/exemples
-./souris -255 14 clic; sleep 1; photo presse
-./souris -225 14 clic; sleep 1; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 2; photo notes; echo "NOTE LUE 1 CLIC : $(defaults read local.mynotch.app note)"
+./souris -265 14 clic; sleep 1.5; ./souris 143 144 clic; sleep 3; photo fichiers; ls /tmp/exemples
+./souris -238 14 clic; sleep 1; photo presse
+./souris -211 14 clic; sleep 1; ./souris -200 90 clic; sleep 0.5; ./clavier; sleep 2; photo notes; echo "NOTE LUE 1 CLIC : $(defaults read local.mynotch.app note)"
 ./souris 0 500 clic; sleep 1; ./souris 0 5; sleep 1.5
-./souris -195 14 clic; sleep 1; photo apps
-./souris -165 14 clic; sleep 1; photo minuteur
-./souris -135 14 clic; sleep 1; photo temps
-./souris -105 14 clic; sleep 3.5; photo outils
+./souris -184 14 clic; sleep 1; photo apps
+./souris -157 14 clic; sleep 1; photo minuteur
+./souris -130 14 clic; sleep 1; photo temps
+./souris -103 14 clic; sleep 3.5; photo outils
 ./souris 0 600; sleep 2; photo ferme
 echo "VERSION : $(defaults read "$HOME/Applications/MyNotch.app/Contents/Info.plist" CFBundleShortVersionString)"
 # Mode clic, transparence, mois
@@ -76,10 +76,7 @@ Q
 open "$HOME/Applications/MyNotch.app"; sleep 9; ./souris 0 5; sleep 1.5; photo y1-survol-ferme; ./souris 0 5 clic; sleep 1.5; ./souris 0 700; sleep 2; photo y2-reste-ouverte
 ./souris 0 700 clic; sleep 1; photo y3-clic-ailleurs; ./souris 0 10 clic; sleep 1; ./souris 0 700; sleep 1; photo y4-refermee
 ./souris 0 5 clic; sleep 1.5; ./souris 335 14 clic; sleep 2.5; screencapture -x /tmp/cap/z1-reglages.png
-./souris 180 359 clic; sleep 1.5; screencapture -x /tmp/cap/z2-reglages.png
-./souris -92 326 clic; sleep 1.5; screencapture -x /tmp/cap/z3-reglages.png
-./souris 0 326 clic; sleep 1.5; screencapture -x /tmp/cap/z4-reglages.png
-./souris 92 326 clic; sleep 1.5; screencapture -x /tmp/cap/z5-reglages.png
+n=2; for x in -135 -45 45 135 225; do ./souris $x 326 clic; sleep 1.5; screencapture -x /tmp/cap/z$n-reglages.png; n=$((n+1)); done
 pgrep -x MyNotch && echo "TOUJOURS OUVERT"
 ps -o %cpu,rss,command -p "$(pgrep -x MyNotch)"
 cat lecteur.log
