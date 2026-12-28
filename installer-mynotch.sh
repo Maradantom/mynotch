@@ -1964,7 +1964,21 @@ final class PrivacyWatch {
 // MARK: - Notifications des apps dans l'encoche
 // macOS ne les partage pas : MyNotch lit la banniere d'Apple avec l'autorisation Accessibilite,
 // la sort de l'ecran et la remplace par sa propre carte. Rien n'est enregistre.
+enum AlertMode: String, CaseIterable, Identifiable {
+    case notch, apple, silent
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .notch: return "Dans l'encoche"
+        case .apple: return "Bannière d'Apple"
+        case .silent: return "Historique seul"
+        }
+    }
+}
+
 struct Message: Identifiable {
+    // Le meme contenu, meme si Apple change son identifiant
+    var key: String { [app, title, subtitle, body].joined(separator: "|") }
     struct Action: Identifiable {
         let id: String
         let label: String
@@ -1994,11 +2008,21 @@ final class Inbox: ObservableObject {
     @Published var shift = CGSize.zero
     var dragging = false
     var hovering = false
-    // Rangees ou fermees dans l'encoche : elles ne doivent pas revenir
-    private var dismissed: [String: Date] = [:]
-    private var clock: AXUIElement?
     private var peeking = false
-    private var clockSearch = Date.distantPast
+    // Centre de notifications d'Apple ouvert, et depuis quand
+    private var centerShown = false
+    private var centerSince = Date.distantPast
+    private var holdUntil = Date.distantPast
+    // Faux : le geste et l'horloge ouvrent le centre dans l'encoche
+    var appleCenter = true
+    var onCenter: ((Bool) -> Void)?
+    var mode: (String) -> AlertMode = { _ in .notch }
+    var onApp: ((String) -> Void)?
+    var seconds = 7.0
+    // Tout ce qui est arrive depuis l'ouverture de MyNotch, en memoire seulement
+    @Published var history: [Message] = []
+    @Published var filter: String?
+    private var cleared = Set<String>()
     var cardHeight: CGFloat = 80
     var hidesBanner = true
     var onChange: (() -> Void)?
@@ -2102,53 +2126,41 @@ final class Inbox: ObservableObject {
         return AXValueGetValue(raw as! AXValue, .cgSize, &result) ? result : .zero
     }
 
+    // La fenetre d'Apple reste garee hors de l'ecran, meme vide : la prochaine banniere y nait sans etre vue.
+    // Elle ne revient que pour le centre de notifications d'Apple ou une app reglee sur « Apple ».
     private func scan() {
         guard let application = application else { return }
+        let now = Date()
+        var open = peeking
         var found: [Message] = []
+        var dialogs: [AXUIElement] = []
         for window in value(application, "AXWindows") as? [AXUIElement] ?? [] {
             // Les widgets du bureau sont aussi des fenetres de cette app : on n'y touche pas
             guard value(window, "AXSubrole") as? String == "AXSystemDialog" else { continue }
             watch(window)
+            dialogs.append(window)
             var banners: [AXUIElement] = []
             var panelOpen = false
             explore(window, 0, &banners, &panelOpen)
-            if panelOpen || banners.isEmpty {
-                // Centre de notifications ouvert par Tom : il doit rester a sa place
-                if let moved = moved, CFEqual(moved, window) { restore() }
-                if panelOpen { return }
-            } else if peeking || centerOpen() {
-                // Horloge active : le centre s'ouvre, meme si seule une alerte rangee s'y trouve
-                if let moved = moved, CFEqual(moved, window) { restore() }
-                return
-            } else {
-                if hidesBanner { hide(window) }
-                found += banners.compactMap { read($0) }
-            }
+            if panelOpen { open = true }
+            found += banners.compactMap { read($0) }
         }
-        receive(found)
-    }
-
-    // L'horloge de la barre des menus reste enfoncee tant que le centre de notifications est ouvert
-    private func centerOpen() -> Bool {
-        if clock == nil, Date().timeIntervalSince(clockSearch) > 10 {
-            clockSearch = Date()
-            if let id = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first?.processIdentifier {
-                let target = AXUIElementCreateApplication(id)
-                AXUIElementSetMessagingTimeout(target, 0.3)
-                for name in ["AXExtrasMenuBar", "AXMenuBar"] where clock == nil {
-                    guard let raw = value(target, name), CFGetTypeID(raw) == AXUIElementGetTypeID() else { continue }
-                    clock = children(raw as! AXUIElement).first { item in
-                        ["AXIdentifier", "AXDescription"].contains { name in
-                            let text = (value(item, name) as? String ?? "").lowercased()
-                            return text.contains("clock") || text.contains("horloge")
-                        }
-                    }
-                }
-            }
+        if open != centerShown {
+            centerShown = open
+            if open { centerSince = now }
+            if !appleCenter { onCenter?(open) }
         }
-        guard let clock = clock else { return false }
-        guard let state = value(clock, "AXSelected") as? Bool else { self.clock = nil; return false }
-        return state
+        let native = found.contains { mode($0.app) == .apple }
+        if !hidesBanner || (open && appleCenter) || (native && !open) {
+            restore()
+            holdUntil = now.addingTimeInterval(0.8)
+        } else if now > holdUntil || found.contains(where: { mode($0.app) == .notch }) {
+            dialogs.forEach { hide($0) }
+        } else {
+            // Laisse finir l'animation de fermeture d'Apple avant de ranger sa fenetre
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in self?.scan() }
+        }
+        receive(found, listed: open)
     }
 
     // Clics de Tom : l'horloge ouvre ou ferme le centre, un clic ailleurs le ferme
@@ -2157,7 +2169,7 @@ final class Inbox: ObservableObject {
         let before = peeking
         if point.y > screen.maxY - 40 && point.x > screen.maxX - 170 {
             peeking.toggle()
-        } else if point.x < screen.maxX - 400 || point.y > screen.maxY - 24 {
+        } else if !appleCenter || point.x < screen.maxX - 400 || point.y > screen.maxY - 24 {
             peeking = false
         }
         guard before != peeking else { return }
@@ -2229,7 +2241,7 @@ final class Inbox: ObservableObject {
         let mark = value(banner, "AXIdentifier") as? String ?? ""
         let id = UUID(uuidString: mark) == nil ? mark + title : mark
         // Le texte arrive parfois en deux temps : on ne garde l'ancienne lecture que si rien n'a change
-        if let known = messages.first(where: { $0.id == id }), known.title == title, known.subtitle == subtitle, known.body == body { return known }
+        if let known = (messages + history).first(where: { $0.id == id }), known.title == title, known.subtitle == subtitle, known.body == body { return known }
         var close: String?
         var actions: [Message.Action] = []
         // Format : « Name:Fermer », puis des lignes techniques
@@ -2279,24 +2291,47 @@ final class Inbox: ObservableObject {
     }
 
     // MARK: Cartes
-    private func receive(_ found: [Message]) {
+    // listed : liste du centre d'Apple, pas une banniere
+    private func receive(_ found: [Message], listed: Bool) {
         let now = Date()
-        for item in found where dismissed[item.id] != nil { dismissed[item.id] = now }
-        dismissed = dismissed.filter { now.timeIntervalSince($0.value) < 30 }
+        let fresh = found.filter { now.timeIntervalSince(seen[$0.id] ?? .distantPast) > 8 }
+        for item in found { seen[item.id] = now }
+        seen = seen.filter { now.timeIntervalSince($0.value) < 60 }
         // Mise a jour sur place quand le texte se complete
         for item in found {
             if let index = messages.firstIndex(where: { $0.id == item.id }), messages[index].date != item.date { messages[index] = item }
+            if let index = history.firstIndex(where: { $0.id == item.id }), history[index].date != item.date { history[index] = item }
         }
-        let fresh = found.filter { item in
-            !messages.contains { $0.id == item.id } && dismissed[item.id] == nil && now.timeIntervalSince(seen[item.id] ?? .distantPast) > 8
+        for item in fresh.reversed() where !cleared.contains(item.key) && !history.contains(where: { $0.key == item.key && (listed || $0.id == item.id) }) {
+            history.insert(item, at: 0)
+            onApp?(item.app)
         }
-        guard !fresh.isEmpty else { return }
-        for item in fresh { seen[item.id] = now }
-        messages.insert(contentsOf: fresh, at: 0)
+        if history.count > 80 { history.removeLast(history.count - 80) }
+        // Ce qui etait deja dans la liste d'Apple n'est pas nouveau
+        if listed && (appleCenter || now.timeIntervalSince(centerSince) < 1.5) { return }
+        let cards = fresh.filter { item in mode(item.app) == .notch && !messages.contains { $0.id == item.id } }
+        guard !cards.isEmpty else { return }
+        messages.insert(contentsOf: cards, at: 0)
         if messages.count > 20 { messages.removeLast(messages.count - 20) }
-        seen = seen.filter { now.timeIntervalSince($0.value) < 60 }
-        expand(7)
+        expand(seconds)
     }
+
+    // MARK: Centre dans l'encoche
+    var shownHistory: [Message] { filter == nil ? history : history.filter { $0.app == filter } }
+    var apps: [String] {
+        var list: [String] = []
+        for item in history where !list.contains(item.app) { list.append(item.app) }
+        return list
+    }
+
+    func forget(_ message: Message) {
+        cleared.insert(message.key)
+        history.removeAll { $0.id == message.id }
+        if let filter = filter, !history.contains(where: { $0.app == filter }) { self.filter = nil }
+        if value(message.element, "AXRole") != nil { close(message) } else { drop(message) }
+    }
+
+    func forgetShown() { shownHistory.forEach { forget($0) } }
 
     func expand(_ seconds: Double) {
         expanded = true
@@ -2326,7 +2361,8 @@ final class Inbox: ObservableObject {
     }
 
     private func drop(_ message: Message) {
-        dismissed[message.id] = Date()
+        guard messages.contains(where: { $0.id == message.id }) else { return }
+        seen[message.id] = Date()
         messages.removeAll { $0.id == message.id }
         if messages.isEmpty { expanded = false }
         dragging = false
@@ -2354,6 +2390,8 @@ final class Inbox: ObservableObject {
     }
 
     func close(_ message: Message) {
+        history.removeAll { $0.id == message.id }
+        cleared.insert(message.key)
         if let name = message.close { AXUIElementPerformAction(message.element, name as CFString) }
         drop(message)
         // Toujours la chez Apple : on essaie son bouton Fermer

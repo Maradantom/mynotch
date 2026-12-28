@@ -22,11 +22,7 @@ sleep 1.2; screencapture -x /tmp/cap/n1-carte.png
 echo "ARBRE rapport $(defaults read local.mynotch.app notificationReport)"
 /tmp/glisser 0 75 0 38; sleep 1.5; screencapture -x /tmp/cap/n3-rangee.png
 sleep 10; screencapture -x /tmp/cap/n4-ne-revient-pas.png
-# Notification complete (titre, objet, texte), puis fermeture avec la croix
-osascript -e 'display notification "Bonjour Tom, voici les plans corriges du chalet avec les cotes demandees. Dis-moi si tout te convient avant jeudi, je lance les impressions ensuite." with title "Marie Dupont" subtitle "Plans du chalet"' &
-sleep 3; screencapture -x /tmp/cap/n5-objet.png; echo "ARBRE rapport $(defaults read local.mynotch.app notificationReport)"
-/tmp/sonde lit | grep -E "AXStaticText|AXNotificationCenter" | cut -c1-260
-sleep 7
+bash tests/flash.sh
 etat() { echo "ARBRE == $1"; /tmp/sonde horloge | grep -i clock | cut -c1-600; /tmp/sonde lit | grep -E "AXSystemDialog|AXNotificationCenter|widgets-overlay" | cut -c1-170; }
 etat avant
 /tmp/souris horloge 12 clic; sleep 3; screencapture -x /tmp/cap/m1-centre.png; etat ouvert
