@@ -17,6 +17,16 @@ print("ARBRE confiance \(AXIsProcessTrusted())")
 guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first?.processIdentifier else { print("ARBRE pas de centre"); exit(0) }
 let app = AXUIElementCreateApplication(pid)
 let mode = CommandLine.arguments.last!
+if mode == "horloge", let id = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first?.processIdentifier {
+  for bar in ["AXExtrasMenuBar", "AXMenuBar"] {
+    guard let raw = v(AXUIElementCreateApplication(id), bar) else { print("ARBRE \(bar) absent"); continue }
+    for item in v(raw as! AXUIElement, "AXChildren") as? [AXUIElement] ?? [] {
+      var names: CFArray?; AXUIElementCopyAttributeNames(item, &names)
+      print("ARBRE \(bar) " + ((names as? [String]) ?? []).filter { !["AXParent", "AXTopLevelUIElement", "AXWindow"].contains($0) }.map { n in "\(n)=\(v(item, n).map { "\($0)".prefix(60) } ?? "nil")" }.joined(separator: " | "))
+    }
+  }
+  exit(0)
+}
 let wins = v(app, "AXWindows") as? [AXUIElement] ?? []
 print("ARBRE fenetres \(wins.count) mode \(mode)")
 for w in wins {

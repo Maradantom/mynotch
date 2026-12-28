@@ -17,7 +17,7 @@ def draw(n):
     for k in range(24): d=24-k;rr(x,100-d,112-d,824,0+824,185) if 0 else rr(x,100-d,100-d+10,824+2*d,824+2*d,185+d);x.set_source_rgba(0,0,0,.012);x.fill()
     rr(x,100,100,824,824,185);x.set_source(lin(100,924,'FBFAF9','EFEEEB','D9D6D1'));x.fill()
     # l'encoche ouverte, accrochee en haut de la plaque
-    L,T,W,H=212,100,600,462
+    L,T,W,H=212,100,600,340
     x.save();rr(x,100,100,824,824,185);x.clip()
     for k in range(26): d=26-k;notch(x,L-d,T,W+2*d,H+d+10,112+d,34);x.set_source_rgba(0,0,0,.014);x.fill()
     notch(x,L,T,W,H,112,34);x.set_source(lin(T,T+H,'1B1B20','2B2B31','43444B'));x.fill()

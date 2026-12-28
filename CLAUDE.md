@@ -43,6 +43,10 @@ Pour tester sur d'autres versions de macOS, pousser sur une branche : GitHub com
 - **RootView / ClosedView / OpenView / IslandView** : encoche, ses deux états et la notification. `NotchFill` dessine la couleur, la transparence et l'effet liquide.
 - **MusicCenter** : un petit script `osascript` lit le titre en cours toutes les secondes par une fonction privée (`MRNowPlayingRequest`), car macOS la refuse aux apps depuis la 15.4. Spotify et Musique envoient aussi des annonces, reçues avec `.deliverImmediately`. Pochette : macOS, sinon Spotify, Apple, Deezer.
 - **Inbox** : lit la bannière du centre de notifications par l'accessibilité, la déplace hors de l'écran et la remplace par une carte. Ne touche qu'aux fenêtres `AXSystemDialog` : les autres sont les widgets du bureau. `restore()` remet la bannière à sa place.
+  - Ranger (geste vers le haut ou la droite, bouton « Ranger ») : la carte part, l'alerte reste chez Apple. Son identifiant va dans `dismissed` pour qu'elle ne revienne pas.
+  - Clic sur l'horloge (`clicked`) : la fenêtre d'Apple reprend sa place, sinon une alerte rangée resterait invisible dans le centre de notifications.
+  - `defaults read local.mynotch.app notificationReport` : structure de la dernière notification (noms et longueurs des textes, jamais le contenu).
+- **DropZone** : zone de dépôt sous l'encoche. Depuis macOS 27, glisser un fichier contre le haut de l'écran ouvre Mission Control : ne jamais obliger à toucher le bord.
 - **MediaKeys** : remplace les affichages volume et luminosité, en option.
 - **Shelf, Clipboard, Notes, Launcher, Weather, Agenda, Countdown, SystemStats** : un objet par onglet.
 - **Updater** : recherche à l'ouverture puis toutes les heures.
@@ -57,7 +61,7 @@ Pour tester sur d'autres versions de macOS, pousser sur une branche : GitHub com
 
 - Alignement avec la vraie encoche, fermée puis ouverte.
 - Pochettes et couleurs avec Spotify et SoundCloud, sur plusieurs morceaux, sans repasser par l'app de musique.
-- Animation de la notification qui sort comme une goutte, geste vers le haut pour la ranger.
+- Animation de la notification qui sort comme une goutte, geste à deux doigts pour la ranger (testé à la souris seulement).
 - Notifications de Mail, Messages et WhatsApp : icône, texte, clic. Appels FaceTime et iPhone : les boutons proposés.
 - Curseurs couleur, transparence et effet liquide dans les Réglages.
 - Glisser de fichiers, AirDrop, conversion d'images, sorties audio, Bluetooth, alertes de calendrier, pipette, mise à jour automatique.
